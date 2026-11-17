@@ -275,7 +275,27 @@ public final class GpuContext implements AutoCloseable {
             throw new IllegalStateException("the device was made without timeline semaphores; make it with "
                     + "VulkanDevice.Request.withTimelineSemaphore");
         }
-        return new Timeline(this, vk.createTimeline(initial));
+        return new Timeline(this, vk.createTimeline(initial), true);
+    }
+
+    /**
+     * A timeline semaphore something else made on this context's device, such as a window's feed whose slots a
+     * kernel here writes: submissions here wait on it and signal it as on one of this context's own. It stays the
+     * maker's: closing the {@link Timeline} forgets it and leaves the semaphore, which the maker destroys once no
+     * submission waits on or signals it.
+     *
+     * @param semaphore a {@code VkSemaphore} of timeline type, on this context's device
+     * @throws IllegalStateException if the device was made without timeline semaphores
+     */
+    public Timeline borrowTimeline(long semaphore) {
+        if (!device.timelineSemaphore()) {
+            throw new IllegalStateException("the device was made without timeline semaphores; make it with "
+                    + "VulkanDevice.Request.withTimelineSemaphore");
+        }
+        if (semaphore == 0) {
+            throw new IllegalArgumentException("no semaphore to borrow: the handle is null");
+        }
+        return new Timeline(this, semaphore, false);
     }
 
     /**
@@ -285,11 +305,19 @@ public final class GpuContext implements AutoCloseable {
     public static final class Timeline implements AutoCloseable {
         private final GpuContext context;
         private final long semaphore;
+        /** False when {@linkplain GpuContext#borrowTimeline borrowed}: whoever made it destroys it. */
+        private final boolean owned;
         private boolean closed;
 
-        private Timeline(GpuContext context, long semaphore) {
+        private Timeline(GpuContext context, long semaphore, boolean owned) {
             this.context = context;
             this.semaphore = semaphore;
+            this.owned = owned;
+        }
+
+        /** Whether it was {@linkplain GpuContext#borrowTimeline borrowed}, and so is left to its maker by close. */
+        public boolean borrowed() {
+            return !owned;
         }
 
         /** The {@code VkSemaphore}, for a submission elsewhere on the same device to wait on or signal. */
@@ -317,11 +345,14 @@ public final class GpuContext implements AutoCloseable {
             return new Point(this, value);
         }
 
+        /** Destroys the semaphore, or, borrowed, only forgets it. */
         @Override
         public void close() {
             if (!closed) {
                 closed = true;
-                context.vk.destroySemaphore(semaphore);
+                if (owned) {
+                    context.vk.destroySemaphore(semaphore);
+                }
             }
         }
     }
@@ -515,20 +546,33 @@ public final class GpuContext implements AutoCloseable {
         /** The memory, mapped for as long as the buffer lives, when the host reads it where it is; else null. */
         private final MemorySegment mapped;
         private final boolean coherent;
+        /** False when {@linkplain GpuContext#borrowBuffer borrowed}: whoever made it frees it. */
+        private final boolean owned;
         private boolean closed;
 
         private DeviceBuffer(GpuContext owner, long buffer, long memory, int words) {
-            this(owner, buffer, memory, words, null, true);
+            this(owner, buffer, memory, words, null, true, true);
         }
 
         private DeviceBuffer(GpuContext owner, long buffer, long memory, int words, MemorySegment mapped,
                              boolean coherent) {
+            this(owner, buffer, memory, words, mapped, coherent, true);
+        }
+
+        private DeviceBuffer(GpuContext owner, long buffer, long memory, int words, MemorySegment mapped,
+                             boolean coherent, boolean owned) {
             this.owner = owner;
             this.buffer = buffer;
             this.memory = memory;
             this.words = words;
             this.mapped = mapped;
             this.coherent = coherent;
+            this.owned = owned;
+        }
+
+        /** Whether it was {@linkplain GpuContext#borrowBuffer borrowed}, and so is left to its maker by close. */
+        public boolean borrowed() {
+            return !owned;
         }
 
         /** Whether the host reads it where it is ({@link GpuContext#allocateMapped}). */
@@ -599,13 +643,18 @@ public final class GpuContext implements AutoCloseable {
             return handle();
         }
 
-        /** Waits for resident work that may still use it, then frees it. Idempotent. */
+        /**
+         * Waits for resident work that may still use it, then frees it. Borrowed, it only forgets it, and waits for
+         * nothing: the maker frees it once its own record (a timeline, say) says nothing uses it. Idempotent.
+         */
         @Override
         public void close() {
             if (!closed) {
-                owner.finish();
-                owner.vk.destroyBuffer(buffer);
-                owner.vk.freeMemory(memory);
+                if (owned) {
+                    owner.finish();
+                    owner.vk.destroyBuffer(buffer);
+                    owner.vk.freeMemory(memory);
+                }
                 closed = true;
             }
         }
@@ -632,6 +681,28 @@ public final class GpuContext implements AutoCloseable {
         // on an integrated GPU is the same memory anyway.
         VkCompute.Allocation allocation = vk.allocate(buffer, VkCompute.MEMORY_DEVICE_LOCAL, 0);
         return new DeviceBuffer(this, buffer, allocation.memory(), words);
+    }
+
+    /**
+     * A buffer something else made on this context's device, such as a slot of a window's feed, for kernels here to
+     * write or read where it is: a {@link DeviceBuffer} like one {@linkplain #allocateBuffer allocated here}, but still
+     * the maker's. Closing it forgets it and leaves the buffer and its memory, which the maker frees once nothing here
+     * uses it; ordering that (a timeline this context's submissions signal, say) is the maker's and the caller's.
+     *
+     * <p>The buffer must have storage usage for a kernel to bind it, and transfer usage for {@link #read} and
+     * {@link #write} of it, and be shared with this context's queue family or owned by it. It is not mapped here.
+     *
+     * @param vkBuffer a {@code VkBuffer} on this context's device
+     * @param words    how many 32-bit words of it are used here, from its start: at most its size
+     */
+    public DeviceBuffer borrowBuffer(long vkBuffer, int words) {
+        if (vkBuffer == 0) {
+            throw new IllegalArgumentException("no buffer to borrow: the handle is null");
+        }
+        if (words < 1) {
+            throw new IllegalArgumentException("a device buffer needs at least one word, got " + words);
+        }
+        return new DeviceBuffer(this, vkBuffer, 0, words, null, true, false);
     }
 
     /**

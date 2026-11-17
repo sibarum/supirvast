@@ -45,6 +45,11 @@ public final class ResidentBuffer implements AutoCloseable {
                 context.allocateMapped(elements * wordsPerElement(element)), null);
     }
 
+    static ResidentBuffer borrowed(GpuContext context, Type element, int elements, long vkBuffer) {
+        return new ResidentBuffer(element, elements, context,
+                context.borrowBuffer(vkBuffer, elements * wordsPerElement(element)), null);
+    }
+
     static ResidentBuffer onHost(Type element, int elements) {
         return new ResidentBuffer(element, elements, null, null, new int[elements * wordsPerElement(element)]);
     }

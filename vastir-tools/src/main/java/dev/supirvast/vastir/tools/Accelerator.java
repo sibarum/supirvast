@@ -285,6 +285,31 @@ public final class Accelerator implements AutoCloseable {
     }
 
     /**
+     * A {@link ResidentBuffer} over a {@code VkBuffer} something else made on this accelerator's device, such as a
+     * slot of a window's feed that a simulation writes its step into: dispatched against, read and written as one
+     * {@linkplain #allocate allocated} here, but still the maker's. Closing it, or this accelerator, forgets it and
+     * leaves the buffer, which the maker frees once nothing here uses it: a timeline a run here signals is the usual
+     * way to say so ({@link #borrowTimeline}). See {@link GpuContext#borrowBuffer} for what the buffer must be.
+     *
+     * @param elements how many elements of it are used here, from its start: at most its size
+     * @throws IllegalStateException with no GPU: a host array has no device buffer to stand for
+     */
+    public ResidentBuffer borrow(Type element, int elements, long vkBuffer) {
+        if (!isSupportedColumnType(element)) {
+            throw new IllegalArgumentException("unsupported element type for a resident buffer: " + element);
+        }
+        if (elements < 1) {
+            throw new IllegalArgumentException("a resident buffer needs at least one element, got " + elements);
+        }
+        if (!gpuAvailable()) {
+            throw new IllegalStateException("no GPU, so no device buffer to borrow");
+        }
+        ResidentBuffer buffer = ResidentBuffer.borrowed(context(), element, elements, vkBuffer);
+        residentBuffers.add(buffer);
+        return buffer;
+    }
+
+    /**
      * Sets every element of every one of {@code buffers} to zero: on the device, all of them in one submission
      * that writes the memory where it is, which a {@link ResidentBuffer#write write} of zeros would stage on the
      * host and copy over, a buffer at a time. What a newly allocated program's buffers need before a kernel that
@@ -323,6 +348,20 @@ public final class Accelerator implements AutoCloseable {
             throw new IllegalStateException("no GPU, so no timeline semaphore");
         }
         return context().timeline(initial);
+    }
+
+    /**
+     * A timeline semaphore something else made on this accelerator's device, for a {@link DispatchSequence#run(List,
+     * List) run} here to signal or wait for: a window's feed, say, whose slot a run here writes and whose timeline it
+     * signals when the slot is done. Still the maker's: closing it forgets it ({@link GpuContext#borrowTimeline}).
+     *
+     * @throws IllegalStateException with no GPU, or on a device made without timeline semaphores
+     */
+    public GpuContext.Timeline borrowTimeline(long semaphore) {
+        if (!gpuAvailable()) {
+            throw new IllegalStateException("no GPU, so no timeline semaphore");
+        }
+        return context().borrowTimeline(semaphore);
     }
 
     /** Records {@code steps} into one command buffer when all of them can run on the GPU; see the class. */
