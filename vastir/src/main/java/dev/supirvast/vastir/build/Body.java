@@ -3,6 +3,7 @@ package dev.supirvast.vastir.build;
 import dev.supirvast.vastir.core.AtomicOp;
 import dev.supirvast.vastir.core.BinaryOp;
 import dev.supirvast.vastir.core.Buffer;
+import dev.supirvast.vastir.core.Builtin;
 import dev.supirvast.vastir.core.Expr;
 import dev.supirvast.vastir.core.InterfaceVar;
 import dev.supirvast.vastir.core.LocalVar;
@@ -117,6 +118,14 @@ public final class Body {
     /** Writes a stage output, such as a fragment's colour. */
     public void write(InterfaceVar output, Expr value) {
         statements.add(new Statement.InterfaceWrite(output, value));
+    }
+
+    /**
+     * Writes a builtin output, such as a fragment's own depth ({@link Builtin#FRAG_DEPTH}): what a technique that
+     * traces its own rays writes so that it occludes, and is occluded by, others sharing a depth buffer.
+     */
+    public void write(Builtin builtin, Expr value) {
+        statements.add(new Statement.BuiltinWrite(builtin, value));
     }
 
     /** {@code if (condition) { then }} — the statements {@code then} writes go into the branch. */
