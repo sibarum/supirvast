@@ -739,6 +739,24 @@ public final class VulkanInstance implements AutoCloseable {
         }
     }
 
+    /**
+     * Whether queue family {@code family} of {@code physicalDevice} can present to {@code surface}
+     * ({@code vkGetPhysicalDeviceSurfaceSupportKHR}). Device selection asks this against one surface; a caller with
+     * several windows asks it of each further surface before making a swapchain on it, because a swapchain on a
+     * surface the queue cannot present to is undefined behaviour rather than an error.
+     *
+     * @param physicalDevice the physical device, as {@link VulkanDevice#physicalDevice()} or a
+     *                       {@link DeviceSelection} gives it
+     * @param family         the queue family index
+     * @param surface        a {@code VkSurfaceKHR} made for this instance
+     * @throws NativeException when the call itself fails (a lost surface, for one)
+     */
+    public boolean surfaceSupported(MemorySegment physicalDevice, int family, long surface) {
+        try (Arena temp = Arena.ofConfined()) {
+            return surfaceSupported(physicalDevice, family, surface, temp.allocate(JAVA_INT));
+        }
+    }
+
     private boolean surfaceSupported(MemorySegment device, int family, long surface, MemorySegment pSupported) {
         try {
             int r = (int) surfaceSupport().invokeExact(device, family, surface, pSupported);
