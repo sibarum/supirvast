@@ -393,6 +393,14 @@ public final class VulkanInstance implements AutoCloseable {
         return handle;
     }
 
+    /**
+     * The device extensions {@code physicalDevice} supports, by name: what an optional extension is checked against
+     * before a {@link VulkanDevice.Request} asks for it, since asking for one a device lacks fails the device.
+     */
+    public java.util.Set<String> deviceExtensions(MemorySegment physicalDevice) {
+        return ComputeSupport.deviceExtensions(handle, physicalDevice);
+    }
+
     /** The raw {@code VkInstance} address — for passing to {@code NativeWindow.createVulkanSurface}. */
     public long handleAddress() {
         return handle.address();

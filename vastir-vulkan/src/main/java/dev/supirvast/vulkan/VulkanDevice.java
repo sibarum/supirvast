@@ -193,6 +193,8 @@ public final class VulkanDevice implements AutoCloseable {
     /** Every family's queues, the selection's first. */
     private final java.util.Map<Integer, java.util.List<MemorySegment>> familyQueues;
     private final boolean timelineSemaphore;
+    /** The device extensions it was made with. */
+    private final java.util.Set<String> extensions;
     private final ComputeSupport compute;
     private final int queueFamilyIndex;
     private final int maxPushConstantBytes;
@@ -286,6 +288,7 @@ public final class VulkanDevice implements AutoCloseable {
             DCI_pNext.set(createInfo, features);
             DCI_queueCreateInfoCount.set(createInfo, asked.size());
             DCI_pQueueCreateInfos.set(createInfo, queueInfos);
+            this.extensions = java.util.Set.copyOf(extensions);
             DCI_enabledExtensionCount.set(createInfo, extensions.size());
             DCI_ppEnabledExtensionNames.set(createInfo, extArray);
 
@@ -390,6 +393,11 @@ public final class VulkanDevice implements AutoCloseable {
             throw NativeException.rethrow("vkGetPhysicalDeviceMemoryProperties", t);
         }
         return props;
+    }
+
+    /** Whether the device was made with device extension {@code name} enabled. */
+    public boolean extensionEnabled(String name) {
+        return extensions.contains(name);
     }
 
     public MemorySegment handle() {

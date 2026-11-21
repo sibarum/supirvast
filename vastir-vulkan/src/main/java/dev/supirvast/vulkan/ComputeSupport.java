@@ -371,7 +371,8 @@ public record ComputeSupport(boolean int8, boolean int16, boolean int64, boolean
         return struct;
     }
 
-    private static Set<String> deviceExtensions(MemorySegment instance, MemorySegment physicalDevice) {
+    /** The device extensions {@code physicalDevice} supports, by name. */
+    static Set<String> deviceExtensions(MemorySegment instance, MemorySegment physicalDevice) {
         MethodHandle enumerate = VkLoader.instanceCommand(instance, "vkEnumerateDeviceExtensionProperties",
                 FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
         try (Arena temp = Arena.ofConfined()) {
