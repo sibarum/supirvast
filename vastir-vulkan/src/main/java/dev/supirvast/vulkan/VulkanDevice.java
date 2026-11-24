@@ -200,6 +200,8 @@ public final class VulkanDevice implements AutoCloseable {
     private final int maxPushConstantBytes;
     private final MethodHandle vkGetDeviceProcAddr;
     private final MethodHandle vkGetPhysicalDeviceMemoryProperties;
+    private final MethodHandle vkGetPhysicalDeviceProperties2;
+    private final MethodHandle vkGetPhysicalDeviceQueueFamilyProperties;
     private final MethodHandle vkDeviceWaitIdle;
     private final MethodHandle vkDestroyDevice;
 
@@ -232,6 +234,10 @@ public final class VulkanDevice implements AutoCloseable {
                 FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
         this.vkGetPhysicalDeviceMemoryProperties = VkLoader.instanceCommand(instance,
                 "vkGetPhysicalDeviceMemoryProperties", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+        this.vkGetPhysicalDeviceProperties2 = VkLoader.instanceCommand(instance,
+                "vkGetPhysicalDeviceProperties2", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
+        this.vkGetPhysicalDeviceQueueFamilyProperties = VkLoader.instanceCommand(instance,
+                "vkGetPhysicalDeviceQueueFamilyProperties", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS));
 
         // The selection's family first, at full priority, then each family more queues were asked of.
         java.util.List<Queues> asked = new java.util.ArrayList<>();
@@ -406,6 +412,42 @@ public final class VulkanDevice implements AutoCloseable {
 
     public MemorySegment physicalDevice() {
         return physicalDevice;
+    }
+
+    /**
+     * The physical device's {@code deviceUUID} then its {@code driverUUID} ({@code VkPhysicalDeviceIDProperties}), 32
+     * bytes: what names this very GPU and driver to another process or API, which must find the same one to share
+     * memory with this device.
+     */
+    public byte[] uuids() {
+        try (Arena temp = Arena.ofConfined()) {
+            // VkPhysicalDeviceIDProperties: sType, pNext, deviceUUID[16], driverUUID[16], deviceLUID[8], nodeMask,
+            // deviceLUIDValid. VkPhysicalDeviceProperties2: sType, pNext, then the 824-byte properties; room to spare.
+            MemorySegment id = temp.allocate(64, 8);
+            id.set(JAVA_INT, 0, 1000071004);
+            MemorySegment properties2 = temp.allocate(1024, 8);
+            properties2.set(JAVA_INT, 0, 1000059001);
+            properties2.set(ADDRESS, 8, id);
+            try {
+                vkGetPhysicalDeviceProperties2.invokeExact(physicalDevice, properties2);
+            } catch (Throwable t) {
+                throw NativeException.rethrow("vkGetPhysicalDeviceProperties2", t);
+            }
+            return id.asSlice(16, 32).toArray(java.lang.foreign.ValueLayout.JAVA_BYTE);
+        }
+    }
+
+    /** How many queue families the physical device has: every family index below it is one of its. */
+    public int queueFamilyCount() {
+        try (Arena temp = Arena.ofConfined()) {
+            MemorySegment count = temp.allocate(JAVA_INT);
+            try {
+                vkGetPhysicalDeviceQueueFamilyProperties.invokeExact(physicalDevice, count, MemorySegment.NULL);
+            } catch (Throwable t) {
+                throw NativeException.rethrow("vkGetPhysicalDeviceQueueFamilyProperties", t);
+            }
+            return count.get(JAVA_INT, 0);
+        }
     }
 
     /** The first queue: the only one a device made for drawing has. */
