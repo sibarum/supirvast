@@ -297,6 +297,7 @@ public final class CoreToTruffle {
                 case Expr.BufferLoad l -> scan(l.index());
                 case Expr.Binary b -> { scan(b.lhs()); scan(b.rhs()); }
                 case Expr.Unary u -> scan(u.operand());
+                case Expr.Select s -> { scan(s.condition()); scan(s.ifTrue()); scan(s.ifFalse()); }
                 case Expr.Bitcast b -> scan(b.operand());
                 case Expr.Convert c -> scan(c.operand());
                 case Expr.VectorConstruct v -> v.components().forEach(this::scan);
@@ -407,6 +408,8 @@ public final class CoreToTruffle {
             case Expr.Convert cv -> new ConvertNode(lowerExpr(cv.operand(), ctx),
                     element(cv.operand().type()), element(cv.type()));
             case Expr.Unary u -> new UnaryNode(u.op(), lowerExpr(u.operand(), ctx));
+            case Expr.Select s -> new SelectNode(lowerExpr(s.condition(), ctx),
+                    lowerExpr(s.ifTrue(), ctx), lowerExpr(s.ifFalse(), ctx));
             case Expr.Param p -> new ParamNode(p.index());
             case Expr.Call c -> new CallNode(ctx.targets(), c.callee(),
                     c.arguments().stream().map(a -> lowerExpr(a, ctx)).toArray(ExprNode[]::new));
@@ -1648,6 +1651,27 @@ public final class CoreToTruffle {
                 case NOT -> value instanceof Long l ? (Object) (~l) : (Object) (~((Integer) value));
                 case LOGICAL_NOT -> (Object) (!((Boolean) value));
             };
+        }
+    }
+
+    /** {@code OpSelect}: evaluates all three, as the GPU does, then hands back the chosen value. */
+    private static final class SelectNode extends ExprNode {
+        @Child private ExprNode condition;
+        @Child private ExprNode ifTrue;
+        @Child private ExprNode ifFalse;
+
+        SelectNode(ExprNode condition, ExprNode ifTrue, ExprNode ifFalse) {
+            this.condition = condition;
+            this.ifTrue = ifTrue;
+            this.ifFalse = ifFalse;
+        }
+
+        @Override
+        Object execute(VirtualFrame frame) {
+            boolean chosen = (Boolean) condition.execute(frame);
+            Object whenTrue = ifTrue.execute(frame);
+            Object whenFalse = ifFalse.execute(frame);
+            return chosen ? whenTrue : whenFalse;
         }
     }
 

@@ -555,7 +555,7 @@ final class Parser {
         return BINARY.containsKey(word) || UNARY.containsKey(word) || MATH.containsKey(word)
                 || scalarType(word) != null
                 || switch (word) {
-                    case "convert", "bitcast", "extract", "mtimes", "sample", "call",
+                    case "convert", "bitcast", "extract", "mtimes", "sample", "call", "select",
                          "vec", "vec2", "vec3", "vec4", "pc" -> true;
                     default -> false;
                 };
@@ -610,6 +610,20 @@ final class Parser {
                 Expr m = atom(scope);
                 expect(Lexer.Kind.COMMA, ",");
                 yield new Expr.MatrixTimesVector(m, atom(scope));
+            }
+            case "select" -> {
+                Expr condition = atom(scope);
+                expect(Lexer.Kind.COMMA, ",");
+                Expr ifTrue = atom(scope);
+                expect(Lexer.Kind.COMMA, ",");
+                Expr ifFalse = atom(scope);
+                Expr select;
+                try {
+                    select = new Expr.Select(condition, ifTrue, ifFalse);
+                } catch (IllegalArgumentException e) {
+                    throw new SupirParseException(t.span(), e.getMessage());
+                }
+                yield select;
             }
             case "sample" -> {
                 Lexer.Token texTok = peek();

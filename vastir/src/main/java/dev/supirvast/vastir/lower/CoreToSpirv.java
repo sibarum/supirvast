@@ -552,6 +552,11 @@ public final class CoreToSpirv {
             case Expr.Bitcast bc -> collectBuffers(bc.operand(), out);
             case Expr.Convert cv -> collectBuffers(cv.operand(), out);
             case Expr.Unary u -> collectBuffers(u.operand(), out);
+            case Expr.Select sel -> {
+                collectBuffers(sel.condition(), out);
+                collectBuffers(sel.ifTrue(), out);
+                collectBuffers(sel.ifFalse(), out);
+            }
             case Expr.Call c -> c.arguments().forEach(a -> collectBuffers(a, out));
             case Expr.MathCall mc -> mc.args().forEach(a -> collectBuffers(a, out));
             case Expr.SampleTexture s -> s.operands().forEach(a -> collectBuffers(a, out));
@@ -672,6 +677,11 @@ public final class CoreToSpirv {
             case Expr.Bitcast bc -> scanKernel(bc.operand(), scan);
             case Expr.Convert cv -> scanKernel(cv.operand(), scan);
             case Expr.Unary u -> scanKernel(u.operand(), scan);
+            case Expr.Select sel -> {
+                scanKernel(sel.condition(), scan);
+                scanKernel(sel.ifTrue(), scan);
+                scanKernel(sel.ifFalse(), scan);
+            }
             case Expr.Call c -> c.arguments().forEach(a -> scanKernel(a, scan));
             case Expr.MathCall mc -> mc.args().forEach(a -> scanKernel(a, scan));
             case Expr.SampleTexture s -> s.operands().forEach(a -> scanKernel(a, scan));
@@ -836,6 +846,11 @@ public final class CoreToSpirv {
             case Expr.Bitcast bc -> scanInterface(bc.operand(), scan);
             case Expr.Convert cv -> scanInterface(cv.operand(), scan);
             case Expr.Unary u -> scanInterface(u.operand(), scan);
+            case Expr.Select sel -> {
+                scanInterface(sel.condition(), scan);
+                scanInterface(sel.ifTrue(), scan);
+                scanInterface(sel.ifFalse(), scan);
+            }
             case Expr.Call c -> c.arguments().forEach(a -> scanInterface(a, scan));
             case Expr.MathCall mc -> mc.args().forEach(a -> scanInterface(a, scan));
             case Expr.ConstInt ignored -> { }
@@ -1017,6 +1032,12 @@ public final class CoreToSpirv {
             case Expr.Unary u -> {
                 types.idOf(u.type());
                 prepareExpr(u.operand(), types, constants);
+            }
+            case Expr.Select sel -> {
+                types.idOf(sel.type());
+                prepareExpr(sel.condition(), types, constants);
+                prepareExpr(sel.ifTrue(), types, constants);
+                prepareExpr(sel.ifFalse(), types, constants);
             }
             case Expr.Param p -> types.idOf(p.type());
             case Expr.Call c -> {
@@ -2085,6 +2106,16 @@ public final class CoreToSpirv {
                     int result = b.allocateId();
                     b.emit(b.functions, selectUnaryOp(u.op(), u.operand().type()))
                             .id(resultType).id(result).id(operand);
+                    yield result;
+                }
+                case Expr.Select sel -> {
+                    // All three before the OpSelect, in the order the CPU backend evaluates them.
+                    int condition = lowerExpr(sel.condition());
+                    int ifTrue = lowerExpr(sel.ifTrue());
+                    int ifFalse = lowerExpr(sel.ifFalse());
+                    int resultType = types.idOf(sel.type());
+                    int result = b.allocateId();
+                    b.emit(b.functions, Op.OpSelect).id(resultType).id(result).id(condition).id(ifTrue).id(ifFalse);
                     yield result;
                 }
                 case Expr.Param p -> parameterIds.get(p.index());

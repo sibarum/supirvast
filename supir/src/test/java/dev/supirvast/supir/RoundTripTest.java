@@ -121,6 +121,39 @@ class RoundTripTest {
         assertFixpoint(module);
     }
 
+    /** A vector select under a scalar condition, its operands flattened into temporaries like any other's. */
+    @Test
+    void aSelectRoundTrips() {
+        InterfaceVar vShade = InterfaceVar.input("vShade", 0, F32);
+        InterfaceVar fragColor = InterfaceVar.output("fragColor", 0, VEC4);
+        Expr bright = new Expr.Binary(dev.supirvast.vastir.core.BinaryOp.GREATER_THAN,
+                new Expr.InterfaceRead(vShade), f(0.5));
+        Region body = Region.of(
+                new Statement.InterfaceWrite(fragColor, new Expr.Select(bright,
+                        new Expr.VectorConstruct(VEC4, List.of(f(1), f(1), f(1), f(1))),
+                        new Expr.VectorConstruct(VEC4, List.of(f(0), f(0), f(0), f(1))))),
+                new Statement.ReturnVoid());
+        Function main = new Function("main", new Type.FunctionType(Type.VOID, List.of()), body);
+        CoreModule module = new CoreModule().addEntryPoint(EntryPoint.of(main, ShaderStage.FRAGMENT));
+        assertTrue(Supir.print(module).contains("select "), () -> Supir.print(module));
+        assertFixpoint(module);
+    }
+
+    @Test
+    void aSelectOnANonBoolIsAParseError() {
+        String text = Supir.print(new CoreModule().addEntryPoint(EntryPoint.of(
+                new Function("main", new Type.FunctionType(Type.VOID, List.of()), Region.of(
+                        new Statement.InterfaceWrite(InterfaceVar.output("o", 0, F32),
+                                new Expr.Select(new Expr.ConstBool(true), f(1), f(2))),
+                        new Statement.ReturnVoid())),
+                ShaderStage.FRAGMENT)));
+        String broken = text.replace("select true", "select 1.0");
+        assertTrue(!broken.equals(text), () -> "expected a 'select true' to break in:\n" + text);
+        SupirParseException e = org.junit.jupiter.api.Assertions.assertThrows(SupirParseException.class,
+                () -> Supir.parseModule(broken));
+        assertTrue(e.getMessage().contains("scalar bool"), e.getMessage());
+    }
+
     /**
      * Atomics in all three spellings — a discarded update, one that declares its old value, and a
      * compare-exchange in a retry loop that reuses a variable declared before it — plus a float add.

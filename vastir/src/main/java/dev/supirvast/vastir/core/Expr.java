@@ -168,6 +168,34 @@ public sealed interface Expr {
         }
     }
 
+    /**
+     * {@code condition ? ifTrue : ifFalse} without a branch — the core-level {@code OpSelect}. The condition is a
+     * scalar {@code bool}; the two values share a type, scalar or vector, which is the result's.
+     *
+     * <p>Both values are always evaluated, on both backends, and in the order condition, {@code ifTrue}, {@code
+     * ifFalse}: a select is data flow, not control flow. So a value that may not be evaluated when it is not
+     * chosen (a load whose index is only in range on one side, a call that writes memory) belongs under an
+     * {@link Statement.If}, not here. In exchange every invocation runs the same instructions whatever it chooses,
+     * which is what lets two sides of a divergent branch become one.
+     */
+    record Select(Expr condition, Expr ifTrue, Expr ifFalse) implements Expr {
+        public Select {
+            if (!(condition.type() instanceof Type.Bool)) {
+                throw new IllegalArgumentException("a select's condition is a scalar bool, not "
+                        + condition.type());
+            }
+            if (!ifTrue.type().equals(ifFalse.type())) {
+                throw new IllegalArgumentException("a select chooses between values of one type, not "
+                        + ifTrue.type() + " and " + ifFalse.type());
+            }
+        }
+
+        @Override
+        public Type type() {
+            return ifTrue.type();
+        }
+    }
+
     /** Builds a vector from its components. The record's {@code type()} accessor (a {@code Type.Vector})
      * covariantly satisfies {@link Expr#type()}. */
     record VectorConstruct(Type.Vector type, List<Expr> components) implements Expr {

@@ -331,6 +331,8 @@ final class Printer {
         return switch (e) {
             case Expr.Binary b -> binaryMnemonic(b.op()) + " " + arg.apply(b.lhs()) + ", " + arg.apply(b.rhs());
             case Expr.Unary u -> unaryMnemonic(u.op()) + " " + arg.apply(u.operand());
+            case Expr.Select s -> "select " + arg.apply(s.condition()) + ", " + arg.apply(s.ifTrue()) + ", "
+                    + arg.apply(s.ifFalse());
             case Expr.Convert c -> "convert " + arg.apply(c.operand()) + ", " + typeText(c.type());
             case Expr.Bitcast c -> "bitcast " + arg.apply(c.operand()) + ", " + typeText(c.type());
             case Expr.VectorConstruct vc -> vectorHead(vc.type()) + " " + joinArgs(vc.components(), arg);
@@ -661,6 +663,11 @@ final class Printer {
                 collectExpr(b.rhs(), res);
             }
             case Expr.Unary u -> collectExpr(u.operand(), res);
+            case Expr.Select s -> {
+                collectExpr(s.condition(), res);
+                collectExpr(s.ifTrue(), res);
+                collectExpr(s.ifFalse(), res);
+            }
             case Expr.Convert c -> collectExpr(c.operand(), res);
             case Expr.Bitcast c -> collectExpr(c.operand(), res);
             case Expr.VectorConstruct vc -> vc.components().forEach(c -> collectExpr(c, res));

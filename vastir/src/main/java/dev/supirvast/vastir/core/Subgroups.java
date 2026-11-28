@@ -52,6 +52,7 @@ public final class Subgroups {
             case Expr.SharedLoad l -> uses(l.index());
             case Expr.Binary b -> uses(b.lhs()) || uses(b.rhs());
             case Expr.Unary u -> uses(u.operand());
+            case Expr.Select s -> uses(s.condition()) || uses(s.ifTrue()) || uses(s.ifFalse());
             case Expr.Bitcast b -> uses(b.operand());
             case Expr.Convert c -> uses(c.operand());
             case Expr.VectorConstruct v -> v.components().stream().anyMatch(Subgroups::uses);
