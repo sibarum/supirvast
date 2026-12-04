@@ -12,7 +12,18 @@ public enum BinaryOp {
     ADD(Kind.ARITHMETIC),
     SUB(Kind.ARITHMETIC),
     MUL(Kind.ARITHMETIC),
+    /**
+     * Division. On signed integers it truncates, rounding the quotient toward zero as Java's {@code /} does:
+     * {@code -7 / 2 == -3}. Unsigned integers divide as unsigned; floats are IEEE division.
+     */
     DIV(Kind.ARITHMETIC),
+    /**
+     * Remainder of the truncated division {@link #DIV}: {@code a - (a / b) * b}, as Java's {@code %}. On signed
+     * integers it has the sign of the dividend, or is zero: {@code -7 % 3 == -1}, {@code 7 % -3 == 1}. Not the
+     * floored modulo (GLSL's {@code mod}, SPIR-V's {@code OpSMod}), which takes the divisor's sign. Unsigned
+     * integers take the unsigned remainder; floats the truncated one ({@code OpFRem}, Java's float {@code %}).
+     * A zero divisor, and {@code MIN_VALUE / -1}, are not defined to agree between the backends.
+     */
     MOD(Kind.ARITHMETIC),
     BIT_AND(Kind.ARITHMETIC),
     BIT_OR(Kind.ARITHMETIC),
