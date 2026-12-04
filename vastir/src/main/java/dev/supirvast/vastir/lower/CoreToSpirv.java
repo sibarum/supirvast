@@ -2225,10 +2225,35 @@ public final class CoreToSpirv {
             int lhs = lowerExpr(binary.lhs());
             int rhs = lowerExpr(binary.rhs());
             int resultType = types.idOf(binary.type());
+            if (binary.op() == BinaryOp.MOD && isSignedInt(binary.lhs().type())) {
+                return lowerSignedRemainder(resultType, lhs, rhs);
+            }
             int result = b.allocateId();
             b.emit(b.functions, selectOp(binary.op(), binary.lhs().type()))
                     .id(resultType).id(result).id(lhs).id(rhs);
             return result;
+        }
+
+        /**
+         * Signed {@code MOD}: the truncated remainder, {@code a - (a / b) * b} with {@code OpSDiv}, which has the
+         * dividend's sign as Java's {@code %} has. Not {@code OpSRem}, though that is the same thing in SPIR-V: Vulkan
+         * makes {@code OpSRem} and {@code OpSMod} poison when either operand is negative (unless
+         * {@code maintenance8} is enabled), and an RTX really does give {@code -1 % 3} as 0. {@code OpSDiv} has no
+         * such exception. Componentwise for vectors, as each instruction is.
+         */
+        private int lowerSignedRemainder(int resultType, int lhs, int rhs) {
+            int quotient = b.allocateId();
+            b.emit(b.functions, Op.OpSDiv).id(resultType).id(quotient).id(lhs).id(rhs);
+            int product = b.allocateId();
+            b.emit(b.functions, Op.OpIMul).id(resultType).id(product).id(quotient).id(rhs);
+            int result = b.allocateId();
+            b.emit(b.functions, Op.OpISub).id(resultType).id(result).id(lhs).id(product);
+            return result;
+        }
+
+        private static boolean isSignedInt(Type operandType) {
+            Type element = operandType instanceof Type.Vector v ? v.component() : operandType;
+            return element instanceof Type.Int i && i.signed();
         }
 
         private static Op selectOp(BinaryOp op, Type operandType) {
@@ -2241,7 +2266,13 @@ public final class CoreToSpirv {
                 case SUB -> isFloat ? Op.OpFSub : Op.OpISub;
                 case MUL -> isFloat ? Op.OpFMul : Op.OpIMul;
                 case DIV -> isFloat ? Op.OpFDiv : (signed ? Op.OpSDiv : Op.OpUDiv);
-                case MOD -> isFloat ? Op.OpFRem : (signed ? Op.OpSRem : Op.OpUMod);
+                case MOD -> {
+                    if (!isFloat && signed) {
+                        throw new IllegalArgumentException("signed MOD lowers to a sequence, never OpSRem: "
+                                + "see lowerSignedRemainder");
+                    }
+                    yield isFloat ? Op.OpFRem : Op.OpUMod;
+                }
                 case BIT_AND -> Op.OpBitwiseAnd;
                 case BIT_OR -> Op.OpBitwiseOr;
                 case BIT_XOR -> Op.OpBitwiseXor;
