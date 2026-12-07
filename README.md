@@ -70,6 +70,15 @@ Everything above is exercised by a **differential test harness** that lowers the
 backends, runs the CPU version (Truffle) and the GPU version (Vulkan compute on the local device), and asserts
 the results are identical.
 
+**Timing each pass, for a profile.** Start a JVM with `-Dprobe.passes=true` and atchung's probe on the `gpu` lane
+(`-Dprobe=gpu`, or any run with every lane on). Each dispatch of a recorded run (`DispatchSequence`,
+`PassRunner`) is then timed on the device. It is told to the probe as a late span, `pass <kernel entry point>`,
+with `queue=compute submit=<n> step=<i>/<n>` and `at=`, when it began on the probe's clock (`PassTimes`). The
+times are read once each run's fence is seen, never waited for. The device's clock is put on the host's by a
+timestamp submitted alone between two host readings, and `DeviceClocks` keeps that calibration per device, so
+another queue on the same device can place its own timestamps. Off, nothing is recorded and nothing costs.
+`PassTimesTest` runs in a JVM of its own with the probe on (the pom's `probe-gpu` execution).
+
 ## What it could be used for
 
 - **Testable GPU code.** Run a shader/kernel on the CPU as a plain JVM program — unit-test its *logic* with

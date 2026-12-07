@@ -112,6 +112,7 @@ public final class GpuContext implements AutoCloseable {
         this.tickNanos = timing.tickNanos();
         this.timestampMask = timing.bits() >= 64 ? -1L : (1L << timing.bits()) - 1;
         this.queryPool = timing.bits() == 0 ? 0L : vk.createTimestampPool(2 * TIMED_SLOTS);
+        this.passTimes = PassTimes.forContext(vk, timing.bits(), timing.tickNanos());
     }
 
     /** The SPIR-V capabilities this device supports (and that have been enabled on the logical device). */
@@ -406,7 +407,7 @@ public final class GpuContext implements AutoCloseable {
         // mutable binding state (the descriptor set) is allocated PER submission instead, so one
         // pipeline can back several in-flight dispatches at once (see submitAsync).
         return new ResidentKernel(vk, shaderModule, setLayout, pipelineLayout, pipeline, bindingCount,
-                workgroupSize);
+                workgroupSize, entryPoint);
     }
 
     /**
@@ -511,6 +512,8 @@ public final class GpuContext implements AutoCloseable {
 
     /** Two timestamps a slot, or 0 where the queue family cannot write them. */
     private final long queryPool;
+    /** Each pass's time on the GPU, told to the probe; null unless its GPU lane is on ({@link PassTimes}). */
+    private final PassTimes passTimes;
     private final double tickNanos;
     private final long timestampMask;
     /** Per slot: the command buffers that write its two timestamps, recorded when the slot is first used. */
@@ -874,19 +877,30 @@ public final class GpuContext implements AutoCloseable {
             vk.bindBuffers(sets[i], handles);
         }
 
-        return new RecordedSequence(this, List.copyOf(steps), sets, recordRun(steps, sets), descriptorPool);
+        long pool = passTimes == null ? 0L : passTimes.poolFor(steps.size());
+        return new RecordedSequence(this, List.copyOf(steps), sets, recordRun(steps, sets, pool), pool,
+                descriptorPool);
     }
 
-    /** The command buffer one run of {@code steps} submits, each step with its descriptor set of {@code sets}. */
-    private MemorySegment recordRun(List<Step> steps, long[] sets) {
+    /**
+     * The command buffer one run of {@code steps} submits, each step with its descriptor set of {@code sets}; with a
+     * timestamp before the first dispatch and after each into {@code pool}, unless it is zero ({@link PassTimes}).
+     */
+    private MemorySegment recordRun(List<Step> steps, long[] sets, long pool) {
         // Simultaneous use: a run may be submitted again while the last one is still executing. The
         // descriptor sets are only read, so the runs can share them; the opening barrier orders them.
         MemorySegment cmd = vk.beginCommandBuffer(commandPool, VkCompute.COMMAND_BUFFER_SIMULTANEOUS_USE);
+        if (pool != 0) {
+            passTimes.begin(cmd, pool, sets.length);
+        }
         for (int i = 0; i < sets.length; i++) {
             Step step = steps.get(i);
             vk.residentBarrier(cmd);
             vk.recordDispatch(cmd, step.kernel().pipeline, step.kernel().pipelineLayout, sets[i],
                     step.invocations(), step.kernel().groupsFor(step.invocations()));
+            if (pool != 0) {
+                passTimes.after(cmd, pool, i);
+            }
         }
         // So that a mapped buffer a dispatch wrote is right to read once the run is known to be done.
         vk.shaderToHostBarrier(cmd);
@@ -928,9 +942,15 @@ public final class GpuContext implements AutoCloseable {
         if (pending.size() >= MAX_PENDING) {
             retire(pending.removeFirst(), true);
         }
+        if (passTimes != null && pending.isEmpty() && passTimes.due()) {
+            calibrate();
+        }
         long fence = vk.createFence();
         long serial = submitted + 1;
         MemorySegment cmd = sequence.commandBufferFor(serial);
+        if (passTimes != null) {
+            passTimes.submitted(serial, sequence.poolFor(cmd), sequence.kernels);
+        }
         MemorySegment[] commandBuffers = {cmd};
         if (queryPool != 0) {
             int slot = (int) (serial % TIMED_SLOTS);
@@ -1024,18 +1044,27 @@ public final class GpuContext implements AutoCloseable {
          */
         private final List<MemorySegment> cmds = new ArrayList<>();
         private final List<Long> lastRuns = new ArrayList<>();
+        /** Each command buffer's query pool, while profiling ({@link PassTimes}); zero otherwise. */
+        private final List<Long> pools = new ArrayList<>();
+        /** Each dispatch's kernel, by its entry point. */
+        private final List<String> kernels;
         private final boolean oneRunPerCommandBuffer;
         private final long descriptorPool;
         private boolean closed;
 
-        private RecordedSequence(GpuContext context, List<Step> steps, long[] sets, MemorySegment cmd,
+        private RecordedSequence(GpuContext context, List<Step> steps, long[] sets, MemorySegment cmd, long pool,
                                  long descriptorPool) {
             this.context = context;
             this.steps = steps;
             this.sets = sets;
             this.cmds.add(cmd);
             this.lastRuns.add(0L);
-            this.oneRunPerCommandBuffer = overlappingRunsLoseTheDevice(context.deviceName);
+            this.pools.add(pool);
+            this.kernels = steps.stream().map(s -> s.kernel().name()).toList();
+            // A timed run's queries are its own, so while profiling each run in flight has a command buffer
+            // to itself, as it does where a run may not overlap itself.
+            this.oneRunPerCommandBuffer = overlappingRunsLoseTheDevice(context.deviceName)
+                    || context.passTimes != null;
             this.descriptorPool = descriptorPool;
         }
 
@@ -1059,13 +1088,20 @@ public final class GpuContext implements AutoCloseable {
                     }
                 }
                 if (free < 0) {
-                    cmds.add(context.recordRun(steps, sets));
+                    long pool = context.passTimes == null ? 0L : context.passTimes.poolFor(steps.size());
+                    cmds.add(context.recordRun(steps, sets, pool));
+                    pools.add(pool);
                     lastRuns.add(0L);
                     free = cmds.size() - 1;
                 }
             }
             lastRuns.set(free, serial);
             return cmds.get(free);
+        }
+
+        /** The query pool {@code cmd} times its dispatches into: zero unless profiling. */
+        private long poolFor(MemorySegment cmd) {
+            return pools.get(cmds.indexOf(cmd));
         }
 
         /** Waits for every run in flight — the command buffer and sets are in use until then — and frees them. */
@@ -1078,6 +1114,11 @@ public final class GpuContext implements AutoCloseable {
             context.finish();
             for (MemorySegment cmd : cmds) {
                 context.vk.freeCommandBuffer(context.commandPool, cmd);
+            }
+            for (long pool : pools) {
+                if (pool != 0) {
+                    context.passTimes.free(pool);
+                }
             }
             context.vk.destroyDescriptorPool(descriptorPool);
         }
@@ -1107,6 +1148,9 @@ public final class GpuContext implements AutoCloseable {
             vk.destroyDescriptorPool(work.descriptorPool());
         }
         completed = Math.max(completed, work.serial());
+        if (passTimes != null) {
+            passTimes.finished(work.serial());
+        }
         if (queryPool != 0) {
             int slot = (int) (work.serial() % TIMED_SLOTS);
             if (slotSerial[slot] == work.serial() && slotNanos[slot] < 0) {
@@ -1116,6 +1160,17 @@ public final class GpuContext implements AutoCloseable {
                 }
             }
         }
+    }
+
+    /** A timestamp alone in a submission, between two readings of the host's clock, for {@link PassTimes}. */
+    private void calibrate() {
+        MemorySegment cmd = vk.beginCommandBuffer(commandPool, VkCompute.COMMAND_BUFFER_ONE_TIME_SUBMIT);
+        passTimes.recordCalibration(cmd);
+        vk.endCommandBuffer(cmd);
+        long before = System.nanoTime();
+        submitResidentAndWait(cmd);
+        long after = System.nanoTime();
+        passTimes.calibrated(before, after);
     }
 
     /** Submits a copy on the resident queue — ordered after every pending dispatch — and waits for it. */
@@ -1140,6 +1195,9 @@ public final class GpuContext implements AutoCloseable {
         if (queryPool != 0) {
             vk.destroyQueryPool(queryPool);   // the stamp writers go with the command pool
         }
+        if (passTimes != null) {
+            passTimes.close();
+        }
         vk.destroyCommandPool(commandPool);
         if (ownsDevice) {
             device.close();
@@ -1161,9 +1219,11 @@ public final class GpuContext implements AutoCloseable {
         private final long pipeline;
         private final int bindingCount;
         private final int workgroupSize;
+        private final String name;
 
         ResidentKernel(VkCompute vk, long shaderModule, long setLayout, long pipelineLayout, long pipeline,
-                int bindingCount, int workgroupSize) {
+                int bindingCount, int workgroupSize, String name) {
+            this.name = name;
             this.vk = vk;
             this.shaderModule = shaderModule;
             this.setLayout = setLayout;
@@ -1171,6 +1231,11 @@ public final class GpuContext implements AutoCloseable {
             this.pipeline = pipeline;
             this.bindingCount = bindingCount;
             this.workgroupSize = workgroupSize;
+        }
+
+        /** The kernel's entry point: what a profile calls its pass. */
+        public String name() {
+            return name;
         }
 
         /** Whole workgroups covering {@code invocations}; the shader deals with the ones past the end. */

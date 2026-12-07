@@ -322,6 +322,11 @@ final class VkCompute {
     /** The device's queue families, when there is more than one, for buffers every one of them may use; else null. */
     private final int[] sharingFamilies;
 
+    /** The {@code VkDevice}'s address: what {@link DeviceClocks} knows a device by. */
+    long deviceAddress() {
+        return dev.address();
+    }
+
     VkCompute(VulkanDevice device) {
         this.device = device;
         this.dev = device.handle();

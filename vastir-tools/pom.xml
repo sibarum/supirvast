@@ -40,6 +40,42 @@
         </dependency>
     </dependencies>
 
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>**/PassTimesTest.java</exclude>
+                    </excludes>
+                </configuration>
+                <executions>
+                    <!-- The probe's lanes are chosen once, as it starts, so the pass times are tested in a JVM
+                         started profiling the GPU, as a profiled application is. -->
+                    <execution>
+                        <id>probe-gpu</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <systemPropertyVariables>
+                                <probe>gpu</probe>
+                                <probe.passes>true</probe.passes>
+                                <probe.format>csv</probe.format>
+                                <probe.out>target/pass-times.csv</probe.out>
+                            </systemPropertyVariables>
+                            <excludes combine.self="override"/>
+                            <includes>
+                                <include>**/PassTimesTest.java</include>
+                            </includes>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
     <!-- Where the Vulkan loader is: exactly one vastir-vulkan OS module, picked by the build host's OS. -->
     <profiles>
         <profile>
