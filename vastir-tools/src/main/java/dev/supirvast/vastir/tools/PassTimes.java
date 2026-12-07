@@ -11,9 +11,11 @@ import java.util.Map;
 
 /**
  * How long each dispatch of a recorded run took on the GPU, told to the probe: a {@link Probe#span} on its GPU lane
- * for every pass, {@code pass <kernel>}, with {@code queue=compute submit=<serial> step=<i>/<n>}. On only where it is
- * asked for ({@link DeviceClocks#timingAsked}, {@code -Dprobe.passes=true}), the probe's GPU lane is on and the queue
- * family writes timestamps; otherwise nothing is recorded and nothing costs.
+ * for every pass, {@code pass <kernel>}, with {@code queue=compute submit=<serial> step=<i>/<n>}. A context has one
+ * where the probe's GPU lane is on and its queue family writes timestamps, and a run is timed only while it is asked
+ * for ({@link Probe#passesTimed}: {@code -Dprobe.passes=true} at launch, or {@link Probe#timePasses} since), asked at
+ * each submission; otherwise nothing is recorded and nothing costs. A run untimed submits the command buffer it
+ * always did, so turning timing off leaves a run as it was before it was ever on.
  *
  * <h2>How</h2>
  *
@@ -60,12 +62,20 @@ final class PassTimes {
         this.calibrationPool = vk.createTimestampPool(1);
     }
 
-    /** Pass times for a context whose queue family writes timestamps, or null when the probe would not take them. */
+    /**
+     * Pass times for a context whose queue family writes timestamps, or null when the probe could never take them:
+     * off, or without its GPU lane.
+     */
     static PassTimes forContext(VkCompute vk, int timestampBits, double tickNanos) {
-        if (timestampBits == 0 || !Probe.ON || !Lane.GPU.on() || !DeviceClocks.timingAsked()) {
+        if (timestampBits == 0 || !Probe.ON || !Lane.GPU.on()) {
             return null;
         }
         return new PassTimes(vk, tickNanos, timestampBits >= 64 ? -1L : (1L << timestampBits) - 1);
+    }
+
+    /** Whether a run submitted now is to be timed: asked again at each submission. */
+    static boolean asked() {
+        return Probe.passesTimed();
     }
 
     /** A query pool for one command buffer's run of {@code steps} dispatches. */

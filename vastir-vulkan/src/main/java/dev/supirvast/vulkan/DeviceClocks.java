@@ -21,17 +21,6 @@ public final class DeviceClocks {
     private DeviceClocks() {
     }
 
-    /**
-     * Whether the GPU's passes and draws are to be timed, one by one, and told to the probe: asked for with
-     * {@code -Dprobe.passes=true} (or {@code PROBE_PASSES=true}), on top of the probe's GPU lane. Never on by itself,
-     * since a run the Inspector can attach to has every lane on, and a row for every dispatch is tens of thousands
-     * a second in a simulation.
-     */
-    public static boolean timingAsked() {
-        String v = System.getProperty("probe.passes", System.getenv("PROBE_PASSES"));
-        return v != null && (v.equalsIgnoreCase("true") || v.equals("1") || v.equalsIgnoreCase("on"));
-    }
-
     /** A calibration of {@code device}: host nanoseconds at its tick zero. */
     public static void calibrated(long device, double offset, double tickNanos, long mask) {
         CLOCKS.put(device, new Clock(offset, tickNanos, mask));

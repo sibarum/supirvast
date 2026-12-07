@@ -90,6 +90,45 @@ class PassTimesTest {
         }
     }
 
+    @Test
+    void timingTurnedOffAndOnWhileASequenceRunsTimesOnlyTheRunsSubmittedWhileOn() {
+        List<String> told = new CopyOnWriteArrayList<>();
+        LiveSink sink = (seq, mono, wall, thread, lane, kind, detail) -> {
+            if (lane == Lane.GPU && kind.startsWith("pass ")) {
+                told.add(kind);
+            }
+        };
+        assertTrue(Probe.attach(sink));
+        try (Accelerator accelerator = new Accelerator()) {
+            assumeTrue(accelerator.capabilities().gpuAvailable() || Boolean.getBoolean("supirvast.requireGpu"),
+                    "no Vulkan device");
+            KernelHandle triple = accelerator.register(spec("triple", BinaryOp.MUL, 3)).orElseThrow();
+            ResidentBuffer a = accelerator.allocate(I32, N);
+            ResidentBuffer b = accelerator.allocate(I32, N);
+            a.write(new int[N]);
+            try (DispatchSequence sequence = accelerator.sequence().dispatch(triple, List.of(a, b), N).build()) {
+                assertTrue(Probe.timePasses(false));
+                for (int r = 0; r < 3; r++) {
+                    sequence.run().await();
+                }
+                assertEquals(List.of(), told, "nothing timed while it is off");
+                assertTrue(Probe.timePasses(true));
+                for (int r = 0; r < 4; r++) {
+                    sequence.run().await();
+                }
+                assertEquals(4, told.size(), "each run submitted once it is on: " + told);
+                assertTrue(Probe.timePasses(false));
+                for (int r = 0; r < 3; r++) {
+                    sequence.run().await();
+                }
+                assertEquals(4, told.size(), "and none once it is off again: " + told);
+            }
+        } finally {
+            Probe.timePasses(true);
+            Probe.detach(sink);
+        }
+    }
+
     /** The {@code at=} word of a late span's detail. */
     private static long at(String detail) {
         for (String word : detail.split(" ")) {

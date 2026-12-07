@@ -512,7 +512,10 @@ public final class GpuContext implements AutoCloseable {
 
     /** Two timestamps a slot, or 0 where the queue family cannot write them. */
     private final long queryPool;
-    /** Each pass's time on the GPU, told to the probe; null unless its GPU lane is on ({@link PassTimes}). */
+    /**
+     * Each pass's time on the GPU, told to the probe while that is asked for; null unless its GPU lane is on ({@link
+     * PassTimes}).
+     */
     private final PassTimes passTimes;
     private final double tickNanos;
     private final long timestampMask;
@@ -877,9 +880,7 @@ public final class GpuContext implements AutoCloseable {
             vk.bindBuffers(sets[i], handles);
         }
 
-        long pool = passTimes == null ? 0L : passTimes.poolFor(steps.size());
-        return new RecordedSequence(this, List.copyOf(steps), sets, recordRun(steps, sets, pool), pool,
-                descriptorPool);
+        return new RecordedSequence(this, List.copyOf(steps), sets, recordRun(steps, sets, 0L), descriptorPool);
     }
 
     /**
@@ -942,13 +943,14 @@ public final class GpuContext implements AutoCloseable {
         if (pending.size() >= MAX_PENDING) {
             retire(pending.removeFirst(), true);
         }
-        if (passTimes != null && pending.isEmpty() && passTimes.due()) {
+        boolean timed = passTimes != null && PassTimes.asked();
+        if (timed && pending.isEmpty() && passTimes.due()) {
             calibrate();
         }
         long fence = vk.createFence();
         long serial = submitted + 1;
-        MemorySegment cmd = sequence.commandBufferFor(serial);
-        if (passTimes != null) {
+        MemorySegment cmd = sequence.commandBufferFor(serial, timed);
+        if (timed) {
             passTimes.submitted(serial, sequence.poolFor(cmd), sequence.kernels);
         }
         MemorySegment[] commandBuffers = {cmd};
@@ -1040,32 +1042,91 @@ public final class GpuContext implements AutoCloseable {
         private final long[] sets;
         /**
          * The recorded command buffer — and, where {@link #overlappingRunsLoseTheDevice} a run may not overlap
-         * itself, copies recorded as runs pile up — each with the serial of the last run that submitted it.
+         * itself, copies recorded as runs pile up.
          */
-        private final List<MemorySegment> cmds = new ArrayList<>();
-        private final List<Long> lastRuns = new ArrayList<>();
-        /** Each command buffer's query pool, while profiling ({@link PassTimes}); zero otherwise. */
-        private final List<Long> pools = new ArrayList<>();
+        private final Copies untimed;
+        /**
+         * The command buffers a run timed submits ({@link PassTimes}), each writing its timestamps to a query pool
+         * of its own: recorded the first time a run is timed, one for each timed run in flight at once, since a run's
+         * queries are its own. Kept once made, so timing turned off and on again records nothing new.
+         */
+        private final Copies timed;
         /** Each dispatch's kernel, by its entry point. */
         private final List<String> kernels;
-        private final boolean oneRunPerCommandBuffer;
         private final long descriptorPool;
         private boolean closed;
 
-        private RecordedSequence(GpuContext context, List<Step> steps, long[] sets, MemorySegment cmd, long pool,
+        private RecordedSequence(GpuContext context, List<Step> steps, long[] sets, MemorySegment cmd,
                                  long descriptorPool) {
             this.context = context;
             this.steps = steps;
             this.sets = sets;
-            this.cmds.add(cmd);
-            this.lastRuns.add(0L);
-            this.pools.add(pool);
+            this.untimed = new Copies(false, overlappingRunsLoseTheDevice(context.deviceName));
+            this.untimed.add(cmd, 0L);
+            this.timed = new Copies(true, true);
             this.kernels = steps.stream().map(s -> s.kernel().name()).toList();
-            // A timed run's queries are its own, so while profiling each run in flight has a command buffer
-            // to itself, as it does where a run may not overlap itself.
-            this.oneRunPerCommandBuffer = overlappingRunsLoseTheDevice(context.deviceName)
-                    || context.passTimes != null;
             this.descriptorPool = descriptorPool;
+        }
+
+        /** Command buffers of one kind, each with its query pool (zero if untimed) and the last run to submit it. */
+        private final class Copies {
+            private final boolean timing;
+            private final boolean oneRunEach;
+            private final List<MemorySegment> cmds = new ArrayList<>();
+            private final List<Long> pools = new ArrayList<>();
+            private final List<Long> lastRuns = new ArrayList<>();
+
+            Copies(boolean timing, boolean oneRunEach) {
+                this.timing = timing;
+                this.oneRunEach = oneRunEach;
+            }
+
+            void add(MemorySegment cmd, long pool) {
+                cmds.add(cmd);
+                pools.add(pool);
+                lastRuns.add(0L);
+            }
+
+            /**
+             * The command buffer the run given {@code serial} submits: the one recorded, unless a run may not share
+             * one — then one no run is still executing, recorded afresh when every copy is.
+             */
+            MemorySegment forRun(long serial) {
+                int free = cmds.isEmpty() ? -1 : 0;
+                if (oneRunEach) {
+                    context.reclaim();
+                    free = -1;
+                    for (int i = 0; i < cmds.size() && free < 0; i++) {
+                        if (lastRuns.get(i) <= context.completed) {
+                            free = i;
+                        }
+                    }
+                }
+                if (free < 0) {
+                    long pool = timing ? context.passTimes.poolFor(steps.size()) : 0L;
+                    add(context.recordRun(steps, sets, pool), pool);
+                    free = cmds.size() - 1;
+                }
+                lastRuns.set(free, serial);
+                return cmds.get(free);
+            }
+
+            /** The query pool {@code cmd} times its dispatches into, or -1 if it is not one of these. */
+            long poolFor(MemorySegment cmd) {
+                int i = cmds.indexOf(cmd);
+                return i < 0 ? -1 : pools.get(i);
+            }
+
+            void free() {
+                for (MemorySegment cmd : cmds) {
+                    context.vk.freeCommandBuffer(context.commandPool, cmd);
+                }
+                for (long pool : pools) {
+                    if (pool != 0) {
+                        context.passTimes.free(pool);
+                    }
+                }
+            }
         }
 
         /** How many dispatches one run submits. */
@@ -1073,35 +1134,14 @@ public final class GpuContext implements AutoCloseable {
             return steps.size();
         }
 
-        /**
-         * The command buffer the run given {@code serial} submits: the recorded one, unless it may not overlap
-         * itself — then one no run is still executing, recorded afresh when every copy is.
-         */
-        private MemorySegment commandBufferFor(long serial) {
-            int free = 0;
-            if (oneRunPerCommandBuffer) {
-                context.reclaim();
-                free = -1;
-                for (int i = 0; i < cmds.size() && free < 0; i++) {
-                    if (lastRuns.get(i) <= context.completed) {
-                        free = i;
-                    }
-                }
-                if (free < 0) {
-                    long pool = context.passTimes == null ? 0L : context.passTimes.poolFor(steps.size());
-                    cmds.add(context.recordRun(steps, sets, pool));
-                    pools.add(pool);
-                    lastRuns.add(0L);
-                    free = cmds.size() - 1;
-                }
-            }
-            lastRuns.set(free, serial);
-            return cmds.get(free);
+        /** The command buffer the run given {@code serial} submits, one that times its passes if {@code timing}. */
+        private MemorySegment commandBufferFor(long serial, boolean timing) {
+            return (timing ? timed : untimed).forRun(serial);
         }
 
-        /** The query pool {@code cmd} times its dispatches into: zero unless profiling. */
+        /** The query pool a timed run's {@code cmd} writes its timestamps to. */
         private long poolFor(MemorySegment cmd) {
-            return pools.get(cmds.indexOf(cmd));
+            return timed.poolFor(cmd);
         }
 
         /** Waits for every run in flight — the command buffer and sets are in use until then — and frees them. */
@@ -1112,14 +1152,8 @@ public final class GpuContext implements AutoCloseable {
             }
             closed = true;
             context.finish();
-            for (MemorySegment cmd : cmds) {
-                context.vk.freeCommandBuffer(context.commandPool, cmd);
-            }
-            for (long pool : pools) {
-                if (pool != 0) {
-                    context.passTimes.free(pool);
-                }
-            }
+            untimed.free();
+            timed.free();
             context.vk.destroyDescriptorPool(descriptorPool);
         }
     }
