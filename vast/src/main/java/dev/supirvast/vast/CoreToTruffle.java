@@ -710,8 +710,11 @@ public final class CoreToTruffle {
                 case BIT_AND -> narrowInt(a & b, width, unsigned);
                 case BIT_OR -> narrowInt(a | b, width, unsigned);
                 case BIT_XOR -> narrowInt(a ^ b, width, unsigned);
-                case SHIFT_LEFT -> narrowInt(a << b, width, unsigned);
-                case SHIFT_RIGHT -> unsigned ? a >>> b : a >> b;
+                // The amount is masked to the width, as SHIFT_LEFT defines: Java masks an int's to 5 bits, which is
+                // the width only for i32, so i8/i16 mask here. An i8/i16 carrier is canonical (sign- or zero-extended),
+                // so a right shift by less than the width needs no narrowing.
+                case SHIFT_LEFT -> narrowInt(a << (b & (width - 1)), width, unsigned);
+                case SHIFT_RIGHT -> unsigned ? a >>> (b & (width - 1)) : a >> (b & (width - 1));
                 case LESS_THAN -> unsigned ? Integer.compareUnsigned(a, b) < 0 : a < b;
                 case GREATER_THAN -> unsigned ? Integer.compareUnsigned(a, b) > 0 : a > b;
                 case EQUAL -> a == b;
@@ -730,8 +733,8 @@ public final class CoreToTruffle {
                 case BIT_AND -> a & b;
                 case BIT_OR -> a | b;
                 case BIT_XOR -> a ^ b;
-                case SHIFT_LEFT -> a << b;
-                case SHIFT_RIGHT -> unsigned ? a >>> b : a >> b;
+                case SHIFT_LEFT -> a << (b & 63); // Java masks a long's amount to 6 bits anyway; explicit, as SHIFT_LEFT
+                case SHIFT_RIGHT -> unsigned ? a >>> (b & 63) : a >> (b & 63);
                 case LESS_THAN -> unsigned ? Long.compareUnsigned(a, b) < 0 : a < b;
                 case GREATER_THAN -> unsigned ? Long.compareUnsigned(a, b) > 0 : a > b;
                 case EQUAL -> a == b;

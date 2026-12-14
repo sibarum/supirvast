@@ -28,7 +28,18 @@ public enum BinaryOp {
     BIT_AND(Kind.ARITHMETIC),
     BIT_OR(Kind.ARITHMETIC),
     BIT_XOR(Kind.ARITHMETIC),
+    /**
+     * Left shift. The amount is taken modulo the shifted operand's bit width, {@code amount & (width - 1)}, as Java's
+     * {@code <<} does for {@code int} and {@code long}: an i32 shifted by 32 is unchanged, by 33 is shifted by 1, by
+     * -1 is shifted by 31. Both backends compute this; SPIR-V alone would leave a shift by the width or more undefined.
+     * A multi-limb shift whose amount can reach the width (the {@code 32 - s} half when {@code s} is 0) must still
+     * treat that case itself: masked, it yields the operand, not zero.
+     */
     SHIFT_LEFT(Kind.ARITHMETIC),
+    /**
+     * Right shift: arithmetic (sign-filling) on signed integers, logical (zero-filling) on unsigned ones, with the
+     * amount masked to the width as {@link #SHIFT_LEFT} has it.
+     */
     SHIFT_RIGHT(Kind.ARITHMETIC),
     LESS_THAN(Kind.COMPARISON),
     GREATER_THAN(Kind.COMPARISON),

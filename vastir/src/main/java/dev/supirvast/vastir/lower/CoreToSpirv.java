@@ -42,6 +42,7 @@ import dev.supirvast.vastir.spirv.StorageClass;
 import dev.supirvast.vastir.type.Type;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -2254,7 +2255,8 @@ public final class CoreToSpirv {
 
         private int lowerBinary(Expr.Binary binary) {
             int lhs = lowerExpr(binary.lhs());
-            int rhs = lowerExpr(binary.rhs());
+            boolean shift = binary.op() == BinaryOp.SHIFT_LEFT || binary.op() == BinaryOp.SHIFT_RIGHT;
+            int rhs = shift ? lowerShiftAmount(binary.rhs(), binary.lhs().type()) : lowerExpr(binary.rhs());
             int resultType = types.idOf(binary.type());
             if (binary.op() == BinaryOp.MOD && isSignedInt(binary.lhs().type())) {
                 return lowerSignedRemainder(resultType, lhs, rhs);
@@ -2280,6 +2282,26 @@ public final class CoreToSpirv {
             int result = b.allocateId();
             b.emit(b.functions, Op.OpISub).id(resultType).id(result).id(lhs).id(product);
             return result;
+        }
+
+        /**
+         * A shift's amount, masked to the low bits that the shifted operand's width can use: {@code amount & (width -
+         * 1)}, as {@link BinaryOp#SHIFT_LEFT} defines it and Java's shifts compute. SPIR-V leaves a shift by the width
+         * or more undefined, so the mask is emitted rather than left to the hardware. A constant amount is masked here
+         * and costs nothing; any other is one {@code OpBitwiseAnd}, componentwise for a vector.
+         */
+        private int lowerShiftAmount(Expr amount, Type shiftedType) {
+            Type shifted = shiftedType instanceof Type.Vector v ? v.component() : shiftedType;
+            long mask = ((Type.Int) shifted).width() - 1;
+            if (amount instanceof Expr.ConstInt c) {
+                return lowerExpr(new Expr.ConstInt(c.type(), c.value() & mask));
+            }
+            Type amountType = amount.type();
+            Expr maskExpr = amountType instanceof Type.Vector v
+                    ? new Expr.VectorConstruct(v, Collections.nCopies(v.count(),
+                            new Expr.ConstInt((Type.Int) v.component(), mask)))
+                    : new Expr.ConstInt((Type.Int) amountType, mask);
+            return lowerExpr(new Expr.Binary(BinaryOp.BIT_AND, amount, maskExpr));
         }
 
         private static boolean isSignedInt(Type operandType) {
