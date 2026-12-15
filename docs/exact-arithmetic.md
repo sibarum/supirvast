@@ -121,6 +121,71 @@ new case, and a future representation inherits the whole suite on its first day.
 wrong: zero, one, all-ones limbs, carries that ripple the full width, shift amounts of 0 and the limb width, and
 results that land exactly on a tier's bound.
 
+## Plan
+
+In order of dependency. Each step lands on its own, and each is checked CPU == GPU == `BigInteger`.
+
+**Milestone 1: the primitives in `core`.**
+
+1. **Carry and wide-multiply operations**: `OpIAddCarry`, `OpISubBorrow`, `OpUMulExtended` and `OpSMulExtended`.
+   Each yields two values, so the first decision is how `core` holds that: a pair result, or separate low, high and
+   carry operations that the driver fuses. Done when a differential test agrees with `Math.unsignedMultiplyHigh` and
+   friends.
+2. **Bit counting**: find the highest set bit, count bits, extract a bit field, with zero's result defined (GLSL
+   gives -1). Done when a differential test covers zero and all-ones.
+
+**Milestone 2: fixed-width big integers, one per lane.**
+
+3. **The type and its lowering pass.** A big integer with its width as a bound and its operations classed, lowered at
+   one lane per number into limbs in scalar locals, unrolled: add, subtract, multiply, compare, shift, and explicit
+   load and store boundaries. Settles where the type lives (see *Open questions*). Done when the differential test
+   passes on the edge inputs under *Testing*.
+4. **The overflow guard**: a per-item flag through the abstract hook. Done when tests trip and clear it at exactly a
+   width's bound.
+5. **Tiers and retries**: widths lowered ahead, failures compacted by a scan and dispatched again, the CPU as the
+   last tier. Host side, in `vastir-tools` beside `PassRunner`. Done when a batch of mixed sizes comes out exact with
+   no width chosen by hand.
+
+At the end of milestone 2, exact integers that widen themselves: the first version worth showing.
+
+**Milestone 3: the integers completed.**
+
+6. **Division**: the divisor normalized with step 2, then schoolbook division or a Newton reciprocal.
+   With it, two that lattice-exact needs (see *First user*): **exact division**, by a divisor known to divide, which
+   is cheaper than the general kind; and **GCD**, binary, from shifts, subtraction and step 2. A GCD's iteration
+   count depends on the data, so its lanes diverge.
+7. **Bit-width inference** (optional; see *Open questions*): the tier chosen ahead for straight-line code.
+8. **Sums across lanes**: a dot product of big integers, each limb position summed in a wider accumulator and the
+   carries resolved once at the end.
+9. **Lanes per number above 1**: a subgroup per number on the subgroup scans there are, then a workgroup, then
+   clustered subgroup operations for the sizes between. Very wide numbers at one lane each need per-invocation arrays
+   here, or limbs in workgroup memory.
+10. **The auto-tuner**: lanes per number and headroom swept on the probe's per-pass timing, any dial pinnable.
+
+**Milestone 4: beyond integers.**
+
+11. **Big decimals**: scale, rounding modes, and an upgrade guard driven by the error bound.
+12. **NTT multiplication** for very large numbers across lanes.
+
+## First user
+
+lattice-exact's `certgen` orthogonalizes vectors over ℤ[ζ₁₂], four big integers to an element, and spends its effort
+holding coefficient growth down. Measured on one 4D lattice (`Tri4 2 3 2 3 2 2 1`, 144 vectors), on the CPU with
+`BigInteger`; every variant that finished gave the same vectors, 490 bits at their widest:
+
+| Growth held down by | Widest intermediate |
+| --- | --- |
+| GCD of the whole vector after each projection (as `certgen` does) | 2452 bits |
+| the same, and the projection's two scalars reduced by their own GCD first | 739 bits |
+| the two scalars only, the vector once at the end | 12654 bits |
+| small primes only (2 to 13), the vector once at the end | over 53453 bits, stopped after 60 s |
+| every projection taken from the original vector, over a common denominator | 12655 bits |
+
+So the GCD stays, and reducing the two scalars first is worth doing: the width, and with it the tier, falls by about
+three. The last row trades width for depth: the earlier vectors are orthogonal already, so exact projections do not
+depend on one another and can run together, but over a denominator as wide as the widest intermediate. Which wins on a
+GPU is not measured.
+
 ## Deferred
 
 **A residue number system.** A number as its residues modulo many coprime primes. Add, subtract and multiply are
