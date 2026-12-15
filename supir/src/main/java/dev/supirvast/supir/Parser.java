@@ -39,6 +39,8 @@ final class Parser {
     private static final Map<String, BinaryOp> BINARY = Map.ofEntries(
             Map.entry("add", BinaryOp.ADD), Map.entry("sub", BinaryOp.SUB), Map.entry("mul", BinaryOp.MUL),
             Map.entry("div", BinaryOp.DIV), Map.entry("mod", BinaryOp.MOD),
+            Map.entry("mulhi", BinaryOp.MUL_HIGH), Map.entry("addc", BinaryOp.ADD_CARRY),
+            Map.entry("subb", BinaryOp.SUB_BORROW),
             Map.entry("band", BinaryOp.BIT_AND), Map.entry("bor", BinaryOp.BIT_OR),
             Map.entry("bxor", BinaryOp.BIT_XOR), Map.entry("shl", BinaryOp.SHIFT_LEFT),
             Map.entry("shr", BinaryOp.SHIFT_RIGHT), Map.entry("lt", BinaryOp.LESS_THAN),
@@ -571,7 +573,11 @@ final class Parser {
             Expr a = atom(scope);
             expect(Lexer.Kind.COMMA, ",");
             Expr b = atom(scope);
-            return new Expr.Binary(binary, a, b);
+            try {
+                return new Expr.Binary(binary, a, b);
+            } catch (IllegalArgumentException e) { // operand types the operation does not take
+                throw new SupirParseException(t.span(), e.getMessage());
+            }
         }
         UnaryOp unary = UNARY.get(op);
         if (unary != null) {

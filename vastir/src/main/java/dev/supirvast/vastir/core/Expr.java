@@ -134,6 +134,21 @@ public sealed interface Expr {
 
     /** A binary operation; comparison/logical ops yield {@code bool}, arithmetic yields the operand type. */
     record Binary(BinaryOp op, Expr lhs, Expr rhs) implements Expr {
+        public Binary {
+            if (op == BinaryOp.MUL_HIGH || op == BinaryOp.ADD_CARRY || op == BinaryOp.SUB_BORROW) {
+                Type type = lhs.type();
+                Type element = type instanceof Type.Vector v ? v.component() : type;
+                if (!(element instanceof Type.Int i) || (op != BinaryOp.MUL_HIGH && i.signed())) {
+                    throw new IllegalArgumentException(op + " needs "
+                            + (op == BinaryOp.MUL_HIGH ? "integer" : "unsigned integer") + " operands, got " + type);
+                }
+                if (!type.equals(rhs.type())) {
+                    throw new IllegalArgumentException(op + " needs operands of one type, got " + type + " and "
+                            + rhs.type());
+                }
+            }
+        }
+
         @Override
         public Type type() {
             return op.producesBool() ? Type.BOOL : lhs.type();

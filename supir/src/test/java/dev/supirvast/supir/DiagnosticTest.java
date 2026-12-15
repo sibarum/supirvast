@@ -91,6 +91,12 @@ class DiagnosticTest {
     }
 
     @Test
+    void carryOfSignedOperands() {
+        errorContaining(inBody("x = addc 1, 2"), "ADD_CARRY needs unsigned integer operands");
+        errorContaining(inBody("x = mulhi 1.0, 2.0"), "MUL_HIGH needs integer operands");
+    }
+
+    @Test
     void renderShowsSourceLineWithCaret() {
         String source = inBody("x = q");
         SupirParseException e = error(source);

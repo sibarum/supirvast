@@ -204,6 +204,21 @@ public final class Body {
         return new Expr.Binary(BinaryOp.MOD, a, b);
     }
 
+    /** The high word of the exact product, {@link #mul} being the low one. Integers. */
+    public static Expr mulHigh(Expr a, Expr b) {
+        return new Expr.Binary(BinaryOp.MUL_HIGH, a, b);
+    }
+
+    /** 1 when {@link #add} wraps, else 0. Unsigned integers. */
+    public static Expr addCarry(Expr a, Expr b) {
+        return new Expr.Binary(BinaryOp.ADD_CARRY, a, b);
+    }
+
+    /** 1 when {@link #sub} wraps, else 0. Unsigned integers. */
+    public static Expr subBorrow(Expr a, Expr b) {
+        return new Expr.Binary(BinaryOp.SUB_BORROW, a, b);
+    }
+
     public static Expr lt(Expr a, Expr b) {
         return new Expr.Binary(BinaryOp.LESS_THAN, a, b);
     }

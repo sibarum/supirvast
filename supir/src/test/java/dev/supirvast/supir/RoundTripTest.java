@@ -311,6 +311,30 @@ class RoundTripTest {
         assertFixpoint(parsed);
     }
 
+    @Test
+    void wideArithmeticRoundTrips() {
+        String source = """
+                compute kernel local_size(64, 1, 1) {
+                  buffer data: i32 @binding 0
+                  i = invocation_id
+                  v = data[i]
+                  a = bitcast v, u32
+                  h = mulhi a, a
+                  c = addc a, h
+                  b = subb a, h
+                  s = add c, b
+                  t = add s, h
+                  data[i] = bitcast t, i32
+                  ret
+                }""";
+        CoreModule parsed = Supir.parseModule(source);
+        assertFixpoint(parsed);
+        String printed = Supir.print(parsed);
+        for (String mnemonic : List.of("mulhi", "addc", "subb")) {
+            assertTrue(printed.contains(mnemonic), () -> "expected " + mnemonic + " in:\n" + printed);
+        }
+    }
+
     private static void assertValidSpirv(CoreModule module) {
         byte[] spirv = new CoreToSpirv().lower(module).toByteArray();
         assertTrue(spirv.length > 20 && spirv.length % 4 == 0, "implausible SPIR-V length " + spirv.length);

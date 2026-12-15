@@ -1,7 +1,7 @@
 # Exact arithmetic: big integers and big decimals in vastir
 
-Status: **design, not built.** Drafted 2026-12-14. Nothing here exists yet except the shift semantics it depends on
-(see *What `core` needs*); what is left to settle is listed at the end.
+Status: **design; step 1 of the plan is built.** Drafted 2026-12-14. Beyond that step and the shift semantics (see
+*What `core` needs*) nothing here exists yet; what is left to settle is listed at the end.
 
 ## The problem
 
@@ -104,9 +104,7 @@ refinement).
   modulo the shifted width, as Java does, on both backends, and the SPIR-V lowering emits the mask rather than leaving
   a shift by the width or more undefined (`ShiftKernelTest`). A multi-limb shift must still treat an amount equal to
   the width itself: masked, `x << 32` is `x`, not 0.
-- **Carry and wide-multiply operations**: `OpIAddCarry`, `OpISubBorrow`, `OpUMulExtended` (and `OpSMulExtended`). In
-  the generated SPIR-V vocabulary already; on the CPU, `Math.unsignedMultiplyHigh` and friends. Without them limbs
-  can go through i64, which kernels have, at a cost on many GPUs.
+- **Carry and wide-multiply operations.** Done (step 1): `MUL_HIGH`, `ADD_CARRY` and `SUB_BORROW`.
 - **Bit counting**: find the highest set bit (`FindUMsb`), count bits (`OpBitCount`), bit-field extract. Division
   normalizes its divisor with them. `core` has none.
 - **Clustered subgroup operations**, for lanes per number below the subgroup size. Listed as not yet supported.
@@ -127,10 +125,10 @@ In order of dependency. Each step lands on its own, and each is checked CPU == G
 
 **Milestone 1: the primitives in `core`.**
 
-1. **Carry and wide-multiply operations**: `OpIAddCarry`, `OpISubBorrow`, `OpUMulExtended` and `OpSMulExtended`.
-   Each yields two values, so the first decision is how `core` holds that: a pair result, or separate low, high and
-   carry operations that the driver fuses. Done when a differential test agrees with `Math.unsignedMultiplyHigh` and
-   friends.
+1. **Carry and wide-multiply operations.** Done (2026-12-15): `BinaryOp.MUL_HIGH`, `ADD_CARRY` and `SUB_BORROW`, over
+   `OpUMulExtended`/`OpSMulExtended`, `OpIAddCarry` and `OpISubBorrow`. Those yield a pair; `core` asks for its high
+   word alone, `MUL`, `ADD` and `SUB` being the low one, so an expression still has one value. Whether a driver joins
+   the two is not measured. `WideArithmeticKernelTest`: 8 to 64 bits and a vector, CPU == GPU == `BigInteger`.
 2. **Bit counting**: find the highest set bit, count bits, extract a bit field, with zero's result defined (GLSL
    gives -1). Done when a differential test covers zero and all-ones.
 

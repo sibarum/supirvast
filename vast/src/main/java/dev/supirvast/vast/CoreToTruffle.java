@@ -707,6 +707,11 @@ public final class CoreToTruffle {
                 case MUL -> narrowInt(a * b, width, unsigned);
                 case DIV -> narrowInt(unsigned ? Integer.divideUnsigned(a, b) : a / b, width, unsigned);
                 case MOD -> narrowInt(unsigned ? Integer.remainderUnsigned(a, b) : a % b, width, unsigned);
+                case MUL_HIGH -> narrowInt((int) (unsigned
+                        ? (Integer.toUnsignedLong(a) * Integer.toUnsignedLong(b)) >>> width
+                        : ((long) a * b) >> width), width, unsigned);
+                case ADD_CARRY -> (int) ((Integer.toUnsignedLong(a) + Integer.toUnsignedLong(b)) >>> width);
+                case SUB_BORROW -> Integer.compareUnsigned(a, b) < 0 ? 1 : 0;
                 case BIT_AND -> narrowInt(a & b, width, unsigned);
                 case BIT_OR -> narrowInt(a | b, width, unsigned);
                 case BIT_XOR -> narrowInt(a ^ b, width, unsigned);
@@ -730,6 +735,9 @@ public final class CoreToTruffle {
                 case MUL -> a * b;
                 case DIV -> unsigned ? Long.divideUnsigned(a, b) : a / b;
                 case MOD -> unsigned ? Long.remainderUnsigned(a, b) : a % b;
+                case MUL_HIGH -> unsigned ? Math.unsignedMultiplyHigh(a, b) : Math.multiplyHigh(a, b);
+                case ADD_CARRY -> Long.compareUnsigned(a + b, a) < 0 ? 1L : 0L;
+                case SUB_BORROW -> Long.compareUnsigned(a, b) < 0 ? 1L : 0L;
                 case BIT_AND -> a & b;
                 case BIT_OR -> a | b;
                 case BIT_XOR -> a ^ b;
@@ -757,7 +765,8 @@ public final class CoreToTruffle {
                 case LESS_THAN -> a < b;
                 case GREATER_THAN -> a > b;
                 case EQUAL -> a == b;
-                case BIT_AND, BIT_OR, BIT_XOR, SHIFT_LEFT, SHIFT_RIGHT, LOGICAL_AND, LOGICAL_OR ->
+                case MUL_HIGH, ADD_CARRY, SUB_BORROW, BIT_AND, BIT_OR, BIT_XOR, SHIFT_LEFT, SHIFT_RIGHT,
+                     LOGICAL_AND, LOGICAL_OR ->
                         throw new IllegalStateException("operator not defined on floats: " + op);
             };
         }
@@ -772,7 +781,8 @@ public final class CoreToTruffle {
                 case LESS_THAN -> a < b;
                 case GREATER_THAN -> a > b;
                 case EQUAL -> a == b;
-                case BIT_AND, BIT_OR, BIT_XOR, SHIFT_LEFT, SHIFT_RIGHT, LOGICAL_AND, LOGICAL_OR ->
+                case MUL_HIGH, ADD_CARRY, SUB_BORROW, BIT_AND, BIT_OR, BIT_XOR, SHIFT_LEFT, SHIFT_RIGHT,
+                     LOGICAL_AND, LOGICAL_OR ->
                         throw new IllegalStateException("operator not defined on doubles: " + op);
             };
         }

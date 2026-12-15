@@ -100,6 +100,9 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
 - [x] More operators — div/mod, bitwise (and/or/xor), shifts, unary (negate/not/logical-not), logical and/or.
       CPU==GPU verified (`OperatorKernelTest`). *Logical and/or are non-short-circuit (match `OpLogicalAnd/Or`);
       true short-circuit would need control flow. Still TODO.*
+- [x] Wide integer arithmetic (2026-12-15) — `MUL_HIGH`, `ADD_CARRY`, `SUB_BORROW` (supir `mulhi addc subb`): step 1
+      of [`docs/exact-arithmetic.md`](docs/exact-arithmetic.md), whose plan holds the rest.
+      CPU==GPU==`BigInteger` (`WideArithmeticKernelTest`).
 - [x] Relax 32-bit-only — full numeric type system, every step CPU==GPU verified on real hardware:
       - *Unsigned end-to-end* — new `Expr.Bitcast` (same-width reinterpret, `OpBitcast`) lets a kernel read an
         i32 buffer element, drive unsigned `OpUDiv`/`OpUMod`/`OpShiftRightLogical`/`OpU{Less,Greater}Than`, then

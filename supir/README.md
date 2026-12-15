@@ -122,7 +122,8 @@ no nesting (that is the whole point; everything intermediate is named).
   `subgroup_invocation_id`, `subgroup_size`, `BUF[INDEX]`
 - typed constants / conversions: `u32 5` (constant), `f32 idx` (conversion); also `convert x, i64`,
   `bitcast x, u32`
-- arithmetic: `add sub mul div mod` · bitwise: `band bor bxor shl shr` · compare: `lt gt eq` ·
+- arithmetic: `add sub mul div mod` · wide: `mulhi` (high word of the product), `addc` `subb` (carry and borrow
+  out, 0 or 1; unsigned operands) · bitwise: `band bor bxor shl shr` · compare: `lt gt eq` ·
   logical: `land lor` · unary: `neg bnot lnot` · `select COND, A, B` (no branch: both evaluated)
 - vectors: `vec4 a, b, c, d` (and `vec3`/`vec2`, with `<T>` for non-float); `extract v, INDEX`;
   `mtimes M, V` (matrix × vector)

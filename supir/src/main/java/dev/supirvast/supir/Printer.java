@@ -473,6 +473,9 @@ final class Printer {
             case MUL -> "mul";
             case DIV -> "div";
             case MOD -> "mod";
+            case MUL_HIGH -> "mulhi";
+            case ADD_CARRY -> "addc";
+            case SUB_BORROW -> "subb";
             case BIT_AND -> "band";
             case BIT_OR -> "bor";
             case BIT_XOR -> "bxor";

@@ -2261,9 +2261,34 @@ public final class CoreToSpirv {
             if (binary.op() == BinaryOp.MOD && isSignedInt(binary.lhs().type())) {
                 return lowerSignedRemainder(resultType, lhs, rhs);
             }
+            switch (binary.op()) {
+                case MUL_HIGH -> {
+                    return lowerHighWord(isSignedInt(binary.type()) ? Op.OpSMulExtended : Op.OpUMulExtended,
+                            binary.type(), lhs, rhs);
+                }
+                case ADD_CARRY -> {
+                    return lowerHighWord(Op.OpIAddCarry, binary.type(), lhs, rhs);
+                }
+                case SUB_BORROW -> {
+                    return lowerHighWord(Op.OpISubBorrow, binary.type(), lhs, rhs);
+                }
+                default -> { }
+            }
             int result = b.allocateId();
             b.emit(b.functions, selectOp(binary.op(), binary.lhs().type()))
                     .id(resultType).id(result).id(lhs).id(rhs);
+            return result;
+        }
+
+        /**
+         * The second member of an instruction that yields a {low, high} pair. The low one is what the plain operation
+         * gives, so core asks for the two separately and a driver is left to join them.
+         */
+        private int lowerHighWord(Op op, Type type, int lhs, int rhs) {
+            int pair = b.allocateId();
+            b.emit(b.functions, op).id(types.pairOf(type)).id(pair).id(lhs).id(rhs);
+            int result = b.allocateId();
+            b.emit(b.functions, Op.OpCompositeExtract).id(types.idOf(type)).id(result).id(pair).literal(1);
             return result;
         }
 
@@ -2326,6 +2351,8 @@ public final class CoreToSpirv {
                     }
                     yield isFloat ? Op.OpFRem : Op.OpUMod;
                 }
+                case MUL_HIGH, ADD_CARRY, SUB_BORROW ->
+                        throw new IllegalArgumentException(op + " lowers to a pair: see lowerHighWord");
                 case BIT_AND -> Op.OpBitwiseAnd;
                 case BIT_OR -> Op.OpBitwiseOr;
                 case BIT_XOR -> Op.OpBitwiseXor;
@@ -2449,6 +2476,7 @@ public final class CoreToSpirv {
         private final Builder b;
         private final Map<Type, Integer> ids = new HashMap<>();
         private final Map<PointerKey, Integer> pointerIds = new HashMap<>();
+        private final Map<Type, Integer> pairIds = new HashMap<>();
         private boolean usesInt8;
         private boolean usesInt16;
         private boolean usesInt64;
@@ -2526,6 +2554,18 @@ public final class CoreToSpirv {
                 }
             };
             ids.put(type, id);
+            return id;
+        }
+
+        /** The struct {member, member} that the extended arithmetic instructions yield. */
+        int pairOf(Type member) {
+            Integer cached = pairIds.get(member);
+            if (cached != null) {
+                return cached;
+            }
+            int memberId = idOf(member);
+            int id = emit(Op.OpTypeStruct, i -> i.id(memberId).id(memberId));
+            pairIds.put(member, id);
             return id;
         }
 

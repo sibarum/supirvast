@@ -25,6 +25,18 @@ public enum BinaryOp {
      * A zero divisor, and {@code MIN_VALUE / -1}, are not defined to agree between the backends.
      */
     MOD(Kind.ARITHMETIC),
+    /**
+     * The high word of the full product, of which {@link #MUL} is the low word: for a width of {@code w} bits,
+     * {@code (a * b) >> w} computed exactly. Integers only, signed or unsigned by the operand type; the two differ.
+     */
+    MUL_HIGH(Kind.ARITHMETIC),
+    /**
+     * The carry out of {@link #ADD}: 1 when {@code a + b} does not fit the width, else 0, in the operand type.
+     * Unsigned integers only, since a carry is a fact about the unsigned sum; {@link Expr.Bitcast} signed ones.
+     */
+    ADD_CARRY(Kind.ARITHMETIC),
+    /** The borrow out of {@link #SUB}: 1 when {@code a < b}, else 0. Unsigned integers only, as {@link #ADD_CARRY}. */
+    SUB_BORROW(Kind.ARITHMETIC),
     BIT_AND(Kind.ARITHMETIC),
     BIT_OR(Kind.ARITHMETIC),
     BIT_XOR(Kind.ARITHMETIC),
