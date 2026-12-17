@@ -243,11 +243,11 @@ same without the two fixes below. Runs differ by up to half as much again, the l
   0.21 for a product, and `divideExact` 0.15; a GCD of two of 512 bits 2.1, where every CPU thread takes 45. Below 512 bits
   `divideExact` gains less. A loop also builds faster: 0.27 s at first for that division, 0.87 for the unrolled product.
   One division over host data is still light work, and moving it costs more than the CPU takes to do it.
-- **A trial on lattice-exact pays** (2026-12-17; the trial is not in either repository). Its 4D certificates come out byte
-  for byte the same by fraction-free elimination: a whole matrix a step, dividing exactly, no GCD until the end. For the
-  largest, 288 vectors and numbers to 759 bits, its own `Tri4` takes 214 s, the elimination 4.2 s on every CPU thread and
-  about 0.3 s with the GPU, plus some 25 s for the driver's first build of ten widths, 3 once cached. Its widths are
-  bounded beforehand, so nothing reruns.
+- **A trial on lattice-exact pays** (2026-12-17; the elimination is its `certgen/Elim.java`, the kernels are not kept).
+  Its 4D certificates come out byte for byte the same by fraction-free elimination: a whole matrix a step, dividing
+  exactly, no GCD until the end. For the largest, 288 vectors and numbers to 759 bits, its own `Tri4` takes 214 s, the
+  elimination 4.2 s on every CPU thread and about 0.3 s with the GPU, plus some 25 s for the driver's first build of ten
+  widths, 3 once cached. Its widths are bounded beforehand, so nothing reruns.
 - **State a quotient's width.** There a dividend is three times as wide as its quotient. Stating that to `divideExact` took
   the kernels from about 160 ms to 120. It did not shorten the build.
 - **Unrolling has a limit, and the driver sets it.** A first build took about 0.1 s at 256 bits, 1.1 at 1024 and 8 to 13
