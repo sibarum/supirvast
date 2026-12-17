@@ -407,7 +407,8 @@ public final class CoreToTruffle {
                     bitcastKind(bc.operand().type(), bc.type()));
             case Expr.Convert cv -> new ConvertNode(lowerExpr(cv.operand(), ctx),
                     element(cv.operand().type()), element(cv.type()));
-            case Expr.Unary u -> new UnaryNode(u.op(), lowerExpr(u.operand(), ctx));
+            case Expr.Unary u -> new UnaryNode(u.op(), isUnsigned(u.operand().type()), intWidth(u.operand().type()),
+                    lowerExpr(u.operand(), ctx));
             case Expr.Select s -> new SelectNode(lowerExpr(s.condition(), ctx),
                     lowerExpr(s.ifTrue(), ctx), lowerExpr(s.ifFalse(), ctx));
             case Expr.Param p -> new ParamNode(p.index());
@@ -1644,25 +1645,56 @@ public final class CoreToTruffle {
 
     private static final class UnaryNode extends ExprNode {
         private final UnaryOp op;
+        private final boolean unsigned;
+        private final int width; // for narrow-int wraparound, as BinaryNode's
         @Child private ExprNode operand;
 
-        UnaryNode(UnaryOp op, ExprNode operand) {
+        UnaryNode(UnaryOp op, boolean unsigned, int width, ExprNode operand) {
             this.op = op;
+            this.unsigned = unsigned;
+            this.width = width;
             this.operand = operand;
         }
 
         @Override
         Object execute(VirtualFrame frame) {
-            Object value = operand.execute(frame);
+            return switch (operand.execute(frame)) {
+                case Integer i -> (Object) scalarInt(i);
+                case int[] vector -> { // componentwise, as the vectors below
+                    int[] out = new int[vector.length];
+                    for (int k = 0; k < vector.length; k++) {
+                        out[k] = scalarInt(vector[k]);
+                    }
+                    yield out;
+                }
+                case Long l -> (Object) (op == UnaryOp.NOT ? ~l : -l);
+                case Float f -> (Object) (-f);
+                case float[] vector -> {
+                    float[] out = new float[vector.length];
+                    for (int k = 0; k < vector.length; k++) {
+                        out[k] = -vector[k];
+                    }
+                    yield out;
+                }
+                case Double d -> (Object) (-d);
+                case double[] vector -> {
+                    double[] out = new double[vector.length];
+                    for (int k = 0; k < vector.length; k++) {
+                        out[k] = -vector[k];
+                    }
+                    yield out;
+                }
+                case Boolean b -> (Object) (!b);
+                case Object other -> throw new IllegalStateException(
+                        op + " is not defined on " + other.getClass().getSimpleName());
+            };
+        }
+
+        private int scalarInt(int value) {
             return switch (op) {
-                case NEGATE -> switch (value) {
-                    case Integer i -> (Object) (-i);
-                    case Long l -> (Object) (-l);
-                    case Float f -> (Object) (-f);
-                    default -> (Object) (-((Double) value));
-                };
-                case NOT -> value instanceof Long l ? (Object) (~l) : (Object) (~((Integer) value));
-                case LOGICAL_NOT -> (Object) (!((Boolean) value));
+                case NEGATE -> narrowInt(-value, width, unsigned);
+                case NOT -> narrowInt(~value, width, unsigned);
+                case LOGICAL_NOT -> throw new IllegalStateException("logical op on int: " + op);
             };
         }
     }
