@@ -5,6 +5,8 @@ import dev.supirvast.vastir.core.BinaryOp;
 import dev.supirvast.vastir.core.Buffer;
 import dev.supirvast.vastir.core.Expr;
 import dev.supirvast.vastir.core.LocalVar;
+import dev.supirvast.vastir.core.Statement.SubgroupArithmetic.Scan;
+import dev.supirvast.vastir.core.SubgroupOp;
 import dev.supirvast.vastir.type.Type;
 
 import java.math.BigInteger;
@@ -268,6 +270,50 @@ public final class LimbLowering implements BigLowering {
             pass.set(going, not(isZero(pass, next)));
         });
         return signed(body, name, type, shiftLeft(body, reads(y), both, 32 * n - 1), ZERO);
+    }
+
+    @Override
+    public BigVar sum(Body body, String name, BigExpr value, int lanes) {
+        if (lanes < 1 || lanes > 1 << 16) {
+            throw new IllegalArgumentException("a subgroup of up to " + lanes + " lanes is not within 1..65536");
+        }
+        int spare = 32 - Integer.numberOfLeadingZeros(lanes - 1); // the bits that many can add
+        BigType type = new BigType(value.type().bits() == 0 ? 0 : value.type().bits() + spare);
+        Expr[] limbs = extend(body, evaluate(body, value), type.words());
+        if (lost != null) { // after the value, which may be what does not fit
+            Expr wide = new Expr.Select(gt(new Expr.SubgroupSize(), i(lanes)), word(1), ZERO);
+            body.set(lost, v(body.subgroup("lost", SubgroupOp.OR, Scan.REDUCE, or(v(lost), wide))));
+        }
+
+        // In digits that leave a word room for every lane's, so that each is summed by itself and the carries between
+        // them are settled once, after. All modulo 2^(32 * n), so a sign needs no care.
+        int n = limbs.length;
+        int size = 32 - spare;
+        Expr[] out = pad(new Expr[0], n);
+        Expr carry = ZERO;
+        for (int at = 0; at < 32 * n; at += size) {
+            int limb = at / 32;
+            int shift = at % 32;
+            Expr digit = binary(BinaryOp.SHIFT_RIGHT, limbs[limb], word(shift));
+            if (shift + size > 32 && limb + 1 < n) {
+                digit = or(digit, binary(BinaryOp.SHIFT_LEFT, limbs[limb + 1], word(32 - shift)));
+            }
+            Expr total = v(body.subgroup("digit", SubgroupOp.ADD, Scan.REDUCE, low(digit, size)));
+            total = keep(body, add(total, carry)); // at most lanes * (2^size - 1) + lanes - 1, so within a word
+            carry = spare == 0 ? ZERO : keep(body, binary(BinaryOp.SHIFT_RIGHT, total, word(size)));
+            Expr settled = keep(body, low(total, size));
+            out[limb] = or(out[limb], binary(BinaryOp.SHIFT_LEFT, settled, word(shift)));
+            if (shift + size > 32 && limb + 1 < n) {
+                out[limb + 1] = or(out[limb + 1], binary(BinaryOp.SHIFT_RIGHT, settled, word(32 - shift)));
+            }
+        }
+        BigVar variable = new BigVar(name, type);
+        variables.put(variable, locals(body, name, out));
+        return variable;
+    }
+
+    private static Expr low(Expr limb, int bits) {
+        return bits == 32 ? limb : binary(BinaryOp.BIT_AND, limb, word((1 << bits) - 1));
     }
 
     @Override

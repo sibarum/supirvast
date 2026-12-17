@@ -61,7 +61,20 @@ public interface BigLowering {
     BigVar gcd(Body body, String name, BigExpr a, BigExpr b);
 
     /**
- * Starts watching every {@link BigExpr.Fit} evaluated from here on, or starts afresh if it was already. Call it at
+     * The sum of every lane's {@code value} over the subgroup, given to each of them: exact, its type wider than
+     * {@code value}'s by the bits that {@code lanes} of them can add. Only where a subgroup operation may stand, which is
+     * to say at the top level of a kernel, and by every lane: one with nothing to add, past the end of a batch, gives 0.
+     *
+     * <p>If any lane's numbers have not {@linkplain #fitted fitted}, nor has the sum, so from here on none of the
+     * subgroup's have.
+     *
+     * @param lanes the most lanes the kernel's subgroups have, up to 65536. In a wider one the sum is undefined, and
+     *              counts as not fitted
+     */
+    BigVar sum(Body body, String name, BigExpr value, int lanes);
+
+    /**
+     * Starts watching every {@link BigExpr.Fit} evaluated from here on, or starts afresh if it was already. Call it at
      * the top level of the kernel, before any branch or loop that fits a value. A fit costs nothing until then.
      */
     void guard(Body body);

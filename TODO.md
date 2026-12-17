@@ -108,7 +108,7 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
 - [x] Big integers in a kernel (2026-12-15) — `vastir.exact`, a layer above `core`: step 3 of the same plan.
       CPU==GPU==`BigInteger` to 1023 bits (`BigIntegerKernelTest`). With a guard that says whether every number held to
       a narrower bound kept it (step 4), and `TieredKernel`, which runs again wider only what did not fit (step 5).
-      Division, exact division and the GCD (step 6).
+      Division, exact division and the GCD (step 6). Sums over a subgroup (step 8, `BigSumKernelTest`).
 - [x] Relax 32-bit-only — full numeric type system, every step CPU==GPU verified on real hardware:
       - *Unsigned end-to-end* — new `Expr.Bitcast` (same-width reinterpret, `OpBitcast`) lets a kernel read an
         i32 buffer element, drive unsigned `OpUDiv`/`OpUMod`/`OpShiftRightLogical`/`OpU{Less,Greater}Than`, then

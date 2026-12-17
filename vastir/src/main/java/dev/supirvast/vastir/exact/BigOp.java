@@ -5,6 +5,8 @@ public enum BigOp {
     ADD(Kind.RING),
     SUB(Kind.RING),
     MUL(Kind.RING),
+    /** Over the lanes of a subgroup. */
+    SUM(Kind.RING),
     EQUAL(Kind.RING),
     /** By a power of two, so a multiplication. */
     SHIFT_LEFT(Kind.RING),

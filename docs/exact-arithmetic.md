@@ -1,6 +1,6 @@
 # Exact arithmetic: big integers and big decimals in vastir
 
-Status: **design; steps 1 to 6 of the plan are built.** Drafted 2026-12-14. Beyond that and the shift semantics (see
+Status: **design; steps 1 to 6 and 8 of the plan are built.** Drafted 2026-12-14. Beyond that and the shift semantics (see
 *What `core` needs*) nothing here exists yet; what is left to settle is listed at the end.
 
 ## The problem
@@ -165,8 +165,11 @@ At the end of milestone 2, exact integers that widen themselves: the first versi
    guard. A GCD's passes depend on the numbers, so its lanes wait for the slowest. `BigIntegerKernelTest`, on limbs
    picked to put an estimated quotient limb wrong.
 7. **Bit-width inference** (optional; see *Open questions*): the tier chosen ahead for straight-line code.
-8. **Sums across lanes**: a dot product of big integers, each limb position summed in a wider accumulator and the
-   carries resolved once at the end.
+8. **Sums across lanes.** Done (2026-12-17): `BigLowering.sum`, over a subgroup, exact, every lane given the total. A number
+   is cut into digits that leave a word room for every lane's (27 bits for 32 lanes), each digit summed by itself and
+   the carries settled once. A batch is summed in passes, each a 32nd of the last; the host writes those, as there is
+   no helper for it yet. A lane whose numbers did not fit spoils the sum for its subgroup, and all of them are told.
+   `BigSumKernelTest`: bounds from 1 to 1023 bits, and dot products in passes, CPU == GPU == `BigInteger`.
 9. **Lanes per number above 1**: a subgroup per number on the subgroup scans there are, then a workgroup, then
    clustered subgroup operations for the sizes between. Very wide numbers at one lane each need per-invocation arrays
    here, or limbs in workgroup memory.
@@ -250,6 +253,11 @@ same without the two fixes below. Runs differ by up to half as much again, the l
   widths, 3 once cached. Its widths are bounded beforehand, so nothing reruns.
 - **State a quotient's width.** There a dividend is three times as wide as its quotient. Stating that to `divideExact` took
   the kernels from about 160 ms to 120. It did not shorten the build.
+- **A dot product pays once its data is resident.** A million products of two 256-bit numbers, summed in four passes: 0.22 ms
+  on the device, where every CPU thread takes 11; of 512-bit ones 0.47 against 18; 100 000 of 1024-bit ones 0.18
+  against 3 to 5. Summing costs less than multiplying, and the whole can take less time than storing the products would.
+  Settling the carries once, rather than adding whole numbers lane to lane, takes up to a quarter off at 1024 bits and
+  nothing at 128.
 - **Unrolling has a limit, and the driver sets it.** A first build took about 0.1 s at 256 bits, 1.1 at 1024 and 8 to 13
   at 2048, nearly all of it the driver's, which then caches it. Past 1024 bits, build in the background or lower the
   product as a loop.
