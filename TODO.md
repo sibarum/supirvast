@@ -103,6 +103,8 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
 - [x] Wide integer arithmetic (2026-12-15) — `MUL_HIGH`, `ADD_CARRY`, `SUB_BORROW` (supir `mulhi addc subb`): step 1
       of [`docs/exact-arithmetic.md`](docs/exact-arithmetic.md), whose plan holds the rest.
       CPU==GPU==`BigInteger` (`WideArithmeticKernelTest`).
+- [x] Finding and counting bits (2026-12-15) — `HIGHEST_BIT`, `LOWEST_BIT`, `BIT_COUNT` (supir `msb lsb bitcount`) on
+      32-bit integers, -1 of zero: step 2 of the same plan. CPU==GPU (`BitKernelTest`).
 - [x] Relax 32-bit-only — full numeric type system, every step CPU==GPU verified on real hardware:
       - *Unsigned end-to-end* — new `Expr.Bitcast` (same-width reinterpret, `OpBitcast`) lets a kernel read an
         i32 buffer element, drive unsigned `OpUDiv`/`OpUMod`/`OpShiftRightLogical`/`OpU{Less,Greater}Than`, then

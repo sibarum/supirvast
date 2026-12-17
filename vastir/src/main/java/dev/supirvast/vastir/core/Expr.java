@@ -177,6 +177,16 @@ public sealed interface Expr {
 
     /** A unary operation. */
     record Unary(UnaryOp op, Expr operand) implements Expr {
+        public Unary {
+            if (op.readsBits()) {
+                Type type = operand.type();
+                Type element = type instanceof Type.Vector v ? v.component() : type;
+                if (!(element instanceof Type.Int i) || i.width() != 32) {
+                    throw new IllegalArgumentException(op + " needs a 32-bit integer operand, got " + type);
+                }
+            }
+        }
+
         @Override
         public Type type() {
             return op == UnaryOp.LOGICAL_NOT ? Type.BOOL : operand.type();

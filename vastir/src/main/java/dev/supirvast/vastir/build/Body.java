@@ -245,6 +245,21 @@ public final class Body {
         return new Expr.Binary(BinaryOp.LOGICAL_OR, a, b);
     }
 
+    /** The index of the highest set bit, -1 of zero. 32-bit integers. */
+    public static Expr highestBit(Expr a) {
+        return new Expr.Unary(UnaryOp.HIGHEST_BIT, a);
+    }
+
+    /** The index of the lowest set bit, -1 of zero. 32-bit integers. */
+    public static Expr lowestBit(Expr a) {
+        return new Expr.Unary(UnaryOp.LOWEST_BIT, a);
+    }
+
+    /** How many bits are set. 32-bit integers. */
+    public static Expr bitCount(Expr a) {
+        return new Expr.Unary(UnaryOp.BIT_COUNT, a);
+    }
+
     public static Expr neg(Expr a) {
         return new Expr.Unary(UnaryOp.NEGATE, a);
     }

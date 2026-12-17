@@ -48,7 +48,8 @@ final class Parser {
             Map.entry("land", BinaryOp.LOGICAL_AND), Map.entry("lor", BinaryOp.LOGICAL_OR));
 
     private static final Map<String, UnaryOp> UNARY = Map.of(
-            "neg", UnaryOp.NEGATE, "bnot", UnaryOp.NOT, "lnot", UnaryOp.LOGICAL_NOT);
+            "neg", UnaryOp.NEGATE, "bnot", UnaryOp.NOT, "lnot", UnaryOp.LOGICAL_NOT,
+            "msb", UnaryOp.HIGHEST_BIT, "lsb", UnaryOp.LOWEST_BIT, "bitcount", UnaryOp.BIT_COUNT);
 
     /** Math intrinsic mnemonic → (function, operand count). */
     private record MathOp(MathFn fn, int arity) {}
@@ -581,7 +582,12 @@ final class Parser {
         }
         UnaryOp unary = UNARY.get(op);
         if (unary != null) {
-            return new Expr.Unary(unary, atom(scope));
+            Expr operand = atom(scope);
+            try {
+                return new Expr.Unary(unary, operand);
+            } catch (IllegalArgumentException e) { // an operand type the operation does not take
+                throw new SupirParseException(t.span(), e.getMessage());
+            }
         }
         MathOp math = MATH.get(op);
         if (math != null) {

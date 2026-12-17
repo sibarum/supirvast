@@ -97,6 +97,11 @@ class DiagnosticTest {
     }
 
     @Test
+    void bitsOfAFloat() {
+        errorContaining(inBody("x = msb 1.0"), "HIGHEST_BIT needs a 32-bit integer operand");
+    }
+
+    @Test
     void renderShowsSourceLineWithCaret() {
         String source = inBody("x = q");
         SupirParseException e = error(source);

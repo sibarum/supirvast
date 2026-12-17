@@ -324,13 +324,16 @@ class RoundTripTest {
                   b = subb a, h
                   s = add c, b
                   t = add s, h
-                  data[i] = bitcast t, i32
+                  m = msb t
+                  l = lsb m
+                  n = bitcount l
+                  data[i] = bitcast n, i32
                   ret
                 }""";
         CoreModule parsed = Supir.parseModule(source);
         assertFixpoint(parsed);
         String printed = Supir.print(parsed);
-        for (String mnemonic : List.of("mulhi", "addc", "subb")) {
+        for (String mnemonic : List.of("mulhi", "addc", "subb", "msb", "lsb", "bitcount")) {
             assertTrue(printed.contains(mnemonic), () -> "expected " + mnemonic + " in:\n" + printed);
         }
     }

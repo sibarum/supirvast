@@ -2105,6 +2105,12 @@ public final class CoreToSpirv {
                     int operand = lowerExpr(u.operand());
                     int resultType = types.idOf(u.type());
                     int result = b.allocateId();
+                    if (u.op() == UnaryOp.HIGHEST_BIT || u.op() == UnaryOp.LOWEST_BIT) {
+                        // FindUMsb for signed operands too: FindSMsb looks for a negative number's highest 0.
+                        b.emit(b.functions, Op.OpExtInst).id(resultType).id(result).id(b.glslStd450())
+                                .literal(u.op() == UnaryOp.HIGHEST_BIT ? 75 : 73).id(operand);
+                        yield result;
+                    }
                     b.emit(b.functions, selectUnaryOp(u.op(), u.operand().type()))
                             .id(resultType).id(result).id(operand);
                     yield result;
@@ -2407,6 +2413,9 @@ public final class CoreToSpirv {
                 case NEGATE -> isFloat ? Op.OpFNegate : Op.OpSNegate;
                 case NOT -> Op.OpNot;
                 case LOGICAL_NOT -> Op.OpLogicalNot;
+                case BIT_COUNT -> Op.OpBitCount;
+                case HIGHEST_BIT, LOWEST_BIT ->
+                        throw new IllegalArgumentException(op + " lowers to a GLSL.std.450 instruction");
             };
         }
 

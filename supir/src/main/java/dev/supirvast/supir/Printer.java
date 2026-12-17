@@ -494,6 +494,9 @@ final class Printer {
             case NEGATE -> "neg";
             case NOT -> "bnot";
             case LOGICAL_NOT -> "lnot";
+            case HIGHEST_BIT -> "msb";
+            case LOWEST_BIT -> "lsb";
+            case BIT_COUNT -> "bitcount";
         };
     }
 

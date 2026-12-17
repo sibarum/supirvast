@@ -1694,7 +1694,17 @@ public final class CoreToTruffle {
             return switch (op) {
                 case NEGATE -> narrowInt(-value, width, unsigned);
                 case NOT -> narrowInt(~value, width, unsigned);
+                case HIGHEST_BIT, LOWEST_BIT, BIT_COUNT -> bits(op, value);
                 case LOGICAL_NOT -> throw new IllegalStateException("logical op on int: " + op);
+            };
+        }
+
+        private static int bits(UnaryOp op, int value) {
+            return switch (op) {
+                case HIGHEST_BIT -> 31 - Integer.numberOfLeadingZeros(value); // 32 leading zeros of 0, so -1
+                case LOWEST_BIT -> value == 0 ? -1 : Integer.numberOfTrailingZeros(value);
+                case BIT_COUNT -> Integer.bitCount(value);
+                default -> throw new IllegalArgumentException("not a bit operation: " + op);
             };
         }
     }
