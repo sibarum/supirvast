@@ -452,9 +452,12 @@ final class VkCompute {
         invokeVoid(vkFreeMemory, dev, memory, MemorySegment.NULL);
     }
 
-    /** Host-visible, host-coherent memory bound to {@code buffer} — the per-dispatch path's staging-free road. */
+    /**
+     * Host-visible, host-coherent memory bound to {@code buffer} — the per-dispatch path's staging-free road. Cached
+     * where there is such a type, since the host reads every buffer back: uncached, that read is most of a run.
+     */
     long allocateHostVisible(long buffer) {
-        return allocate(buffer, 0, MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT).memory();
+        return allocate(buffer, MEMORY_HOST_CACHED, MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT).memory();
     }
 
     /**
