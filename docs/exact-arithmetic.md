@@ -1,6 +1,6 @@
 # Exact arithmetic: big integers and big decimals in vastir
 
-Status: **design; step 1 of the plan is built.** Drafted 2026-12-14. Beyond that step and the shift semantics (see
+Status: **design; steps 1 to 6 of the plan are built.** Drafted 2026-12-14. Beyond that and the shift semantics (see
 *What `core` needs*) nothing here exists yet; what is left to settle is listed at the end.
 
 ## The problem
@@ -39,8 +39,8 @@ The type is built for one representation, limbs, and must leave room for others,
 
 1. **Only meaningful operations are exposed**: add, subtract, multiply, compare, divide, shift, convert. Never limbs,
    limb counts or carries. Code that reaches into the representation pins it.
-2. **Operations are classed.** *Ring* operations (add, subtract, multiply, equality) are tagged apart from *ordering*
-   operations (compare, sign, divide, shift). The limb lowering ignores the tag. A residue lowering would use it to
+2. **Operations are classed.** *Ring* operations (add, subtract, multiply, shift left, equality) are tagged apart from
+   *ordering* operations (compare, sign, divide, shift right). The limb lowering ignores the tag. A residue lowering would use it to
    decide, region by region, where it is legal and where conversions go.
 3. **Width is a bound, not a limb count.** The type carries "magnitude below 2^k". Limbs derive a limb count from it;
    residues would derive a set of moduli. The bound is also what bit-width inference computes and what headroom adds
@@ -48,7 +48,7 @@ The type is built for one representation, limbs, and must leave room for others,
 4. **Boundaries are explicit.** Loading into the type, storing out of it and converting from it are distinct points
    in the IR, where a representation encodes on the way in and decodes on the way out. For limbs they are trivial.
 5. **The overflow guard is an abstract hook.** The retry protocol (see *Tiers*) asks only "did this fit?". Limbs
-   answer from the final carry or the top limb; a residue system would answer from a redundant modulus.
+   answer from the bits above the bound; a residue system would answer from a redundant modulus.
 
 ## Dials
 
@@ -85,8 +85,9 @@ when it breaks. Here on the GPU, by batch.
 
 1. **Widths are lowered ahead**, as tiers: for example 4, 8, 16 and 32 limbs. The next tier's pipeline is built in
    the background before it is needed, as the next zone's shadelets are warmed.
-2. **Guards are nearly free**: the final carry, or a nonzero top limb, ORed into a per-item flag at the end. A uniform
-   check, no divergence inside the arithmetic.
+2. **Guards are cheap**: at each `fit`, one pass over the limbs ORed into a per-item flag. A uniform check, no
+   divergence inside the arithmetic. A loop that a comparison ends has to end on the flag too, since a number that did
+   not fit may never satisfy it.
 3. **Only failures go up a tier.** The host reads the flags once the run's fence is seen, compacts the failed items
    with a scan (the counting sort's machinery), and dispatches them alone at the next width. Every lane of a dispatch
    then runs at one width, so subgroups stay uniform.
@@ -105,8 +106,8 @@ refinement).
   a shift by the width or more undefined (`ShiftKernelTest`). A multi-limb shift must still treat an amount equal to
   the width itself: masked, `x << 32` is `x`, not 0.
 - **Carry and wide-multiply operations.** Done (step 1): `MUL_HIGH`, `ADD_CARRY` and `SUB_BORROW`.
-- **Bit counting**: find the highest set bit (`FindUMsb`), count bits (`OpBitCount`), bit-field extract. Division
-  normalizes its divisor with them. `core` has none.
+- **Bit counting.** Done (step 2): `HIGHEST_BIT`, `LOWEST_BIT` and `BIT_COUNT`. Division normalizes its divisor with
+  the first, and a binary GCD strips factors of two with the second.
 - **Clustered subgroup operations**, for lanes per number below the subgroup size. Listed as not yet supported.
 - **Per-invocation arrays.** `core` has no array type for locals. A fixed width can unroll into scalar locals; wide
   numbers at one lane per number need an array, or limbs in workgroup memory.
@@ -129,29 +130,40 @@ In order of dependency. Each step lands on its own, and each is checked CPU == G
    `OpUMulExtended`/`OpSMulExtended`, `OpIAddCarry` and `OpISubBorrow`. Those yield a pair; `core` asks for its high
    word alone, `MUL`, `ADD` and `SUB` being the low one, so an expression still has one value. Whether a driver joins
    the two is not measured. `WideArithmeticKernelTest`: 8 to 64 bits and a vector, CPU == GPU == `BigInteger`.
-2. **Bit counting**: find the highest set bit, count bits, extract a bit field, with zero's result defined (GLSL
-   gives -1). Done when a differential test covers zero and all-ones.
+2. **Bit counting.** Done (2026-12-15): `UnaryOp.HIGHEST_BIT`, `LOWEST_BIT` and `BIT_COUNT`, the first two -1 of
+   zero, on 32-bit integers, the width Vulkan and GLSL.std.450 have them at. No bit-field extract: it is a shift and a
+   mask, which `core` has. `BitKernelTest`: every power of two and its neighbours, zero and all ones, CPU == GPU ==
+   Java.
 
 **Milestone 2: fixed-width big integers, one per lane.**
 
-3. **The type and its lowering pass.** A big integer with its width as a bound and its operations classed, lowered at
-   one lane per number into limbs in scalar locals, unrolled: add, subtract, multiply, compare, shift, and explicit
-   load and store boundaries. Settles where the type lives (see *Open questions*). Done when the differential test
-   passes on the edge inputs under *Testing*.
-4. **The overflow guard**: a per-item flag through the abstract hook. Done when tests trip and clear it at exactly a
-   width's bound.
-5. **Tiers and retries**: widths lowered ahead, failures compacted by a scan and dispatched again, the CPU as the
-   last tier. Host side, in `vastir-tools` beside `PassRunner`. Done when a batch of mixed sizes comes out exact with
-   no width chosen by hand.
+3. **The type and its lowering.** Done (2026-12-15): `vastir.exact`, a layer above `core`, which neither it nor either
+   backend knows of. `BigExpr` says what is computed, signed, over a bound (`BigType`); a `BigLowering` writes it into a
+   `Body` as `core` statements; `LimbLowering` is the first, two's complement limbs in u32 locals, unrolled, one number
+   to a lane. Add, subtract, multiply, compare, shift by constant and run-time amounts, loads and stores. An
+   expression's bound is worked out from its operands', so nothing overflows but at `fit`, which holds a value to a
+   narrower bound: where step 4's guard goes, and the straight-line half of step 7. `BigIntegerKernelTest`: bounds from
+   20 to 1023 bits, CPU == GPU == `BigInteger`.
+4. **The overflow guard.** Done (2026-12-15): `BigLowering.guard` starts watching, and `fitted` is whether every `fit`
+   since kept its bound, sticky through loops and branches. Exact at the bound, -2^k included: two's complement would
+   let that by, a bit wider than its type says. The kernel decides what to do with the answer; step 5 stores it.
+   `BigIntegerKernelTest` trips and clears it at and beside twelve bounds.
+5. **Tiers and retries.** Done (2026-12-15): `TieredKernel` in `vastir-tools`. A kernel is written once, for a width it is
+   told; a batch runs at the narrowest tier, what did not fit at the next, and what outgrows the last on the CPU,
+   doubling up to a ceiling. A result says which width answered each item and how many items each width ran.
+   `TieredKernelTest`: 1000 powers, up to 2048 bits, each exact and from the narrowest width that holds it. Simpler
+   than designed in two ways, until a measurement asks for more: the host gathers the failures, through
+   host arrays, rather than a scan on the device; and every tier is lowered at the start, none in the background.
 
 At the end of milestone 2, exact integers that widen themselves: the first version worth showing.
 
 **Milestone 3: the integers completed.**
 
-6. **Division**: the divisor normalized with step 2, then schoolbook division or a Newton reciprocal.
-   With it, two that lattice-exact needs (see *First user*): **exact division**, by a divisor known to divide, which
-   is cheaper than the general kind; and **GCD**, binary, from shifts, subtraction and step 2. A GCD's iteration
-   count depends on the data, so its lanes diverge.
+6. **Division.** Done (2026-12-16): `BigLowering.divide`, schoolbook, with a remainder and rounding toward zero;
+   `divideExact`, by a divisor known to divide, its work cut to the quotient's width where that is stated; and `gcd`,
+   binary. Each a loop over limbs, so its code grows with the width and not its square. Dividing by zero trips the
+   guard. A GCD's passes depend on the numbers, so its lanes wait for the slowest. `BigIntegerKernelTest`, on limbs
+   picked to put an estimated quotient limb wrong.
 7. **Bit-width inference** (optional; see *Open questions*): the tier chosen ahead for straight-line code.
 8. **Sums across lanes**: a dot product of big integers, each limb position summed in a wider accumulator and the
    carries resolved once at the end.
@@ -179,10 +191,10 @@ holding coefficient growth down. Measured on one 4D lattice (`Tri4 2 3 2 3 2 2 1
 | small primes only (2 to 13), the vector once at the end | over 53453 bits, stopped after 60 s |
 | every projection taken from the original vector, over a common denominator | 12655 bits |
 
-So the GCD stays, and reducing the two scalars first is worth doing: the width, and with it the tier, falls by about
-three. The last row trades width for depth: the earlier vectors are orthogonal already, so exact projections do not
-depend on one another and can run together, but over a denominator as wide as the widest intermediate. Which wins on a
-GPU is not measured.
+Among these the GCD is needed, and reducing the two scalars first narrows the widest number by about three. What a
+GPU wants is none of them: fraction-free elimination over the whole matrix divides exactly by the pivot before, so a
+number never outgrows a minor of the matrix and no GCD is taken until the end. Its numbers stay within 376 bits here,
+its dividends about three times that, and it gives the same vectors. See *Measured*.
 
 ## Deferred
 
@@ -198,12 +210,54 @@ Not built until a workload asks for it: a real workload whose profile, with lane
 tuned, is dominated by multiplication. The contracts keep the door open: ring and ordering classes (2), a bound the
 moduli can be chosen from (3), boundaries to convert at (4), and a guard a redundant modulus can answer (5).
 
+## Measured
+
+2026-12-15, RTX 5070 Ti Laptop against `BigInteger` on the 20 threads of a Core Ultra 7 255HX. Best of five to ten runs,
+in ms, every answer checked. *Heavy* is 64 steps of `x = (x * a >> s) + b`; *light* is one `a * b`. *Device* is the kernel
+alone, its data already on the GPU. *Tiered* is `TieredKernel` with one tier, `BigInteger` in and out; *before* is the
+same without the two fixes below. Runs differ by up to half as much again, the laptop's clocks being what they are.
+
+| Work | Bits | Items | CPU, all threads | Device | Tiered, before | Tiered |
+|---|---|---|---|---|---|---|
+| heavy | 128 | 100 000 | 54 | 0.33 | 46 | 20 |
+| heavy | 256 | 1 000 | 0.63 | 0.20 | 1.8 | 0.88 |
+| heavy | 256 | 10 000 | 6.9 | 0.24 | 9.7 | 3.1 |
+| heavy | 256 | 100 000 | 69 | 0.76 | 87 | 24 |
+| heavy | 512 | 100 000 | 109 | 2.3 | 161 | 48 |
+| heavy | 1024 | 100 000 | 218 | 9.7 | 338 | 93 |
+| heavy | 2048 | 20 000 | 131 | 9.9 | 165 | 83 |
+| light | 256 | 100 000 | 0.42 | 0.10 | 63 | 16 |
+| light | 1024 | 100 000 | 1.1 | 2.2 | 296 | 75 |
+
+- **The arithmetic is fast; getting to it is most of the cost.** On heavy work in large batches the kernel alone beats
+  every CPU thread by about 10 times at 2048 bits, where schoolbook limbs cost the square of the width, to over 100 at
+  128. `TieredKernel`, which has to convert and move every number, keeps 1.6 to 3.6 of that from 10 000 items up, and
+  is still a little behind at 1 000.
+- **Two fixes made it pay.** The array path of `KernelHandle.run` read its results back from uncached host memory; it now
+  prefers cached, as resident reads did, which took 100 000 light items at 256 bits from 42 ms to about 5, and serves
+  every kernel run over arrays. And `BigInteger` is converted to limbs and back on every core.
+- **A light kernel over host data never pays**: one product costs less than moving it. Keep the data resident, or put
+  more of the work in the kernel.
+- **Tiers pay.** 200 000 powers, most small: 54 ms over tiers of 256, 512 and 2048 bits, 114 at 2048 alone.
+- **Division costs about what a product does.** On the device, 100 000 of each: at 1024 bits by 512, 0.22 ms against
+  0.21 for a product, and `divideExact` 0.15; a GCD of two of 512 bits 2.1, where every CPU thread takes 45. Below 512 bits
+  `divideExact` gains less. A loop also builds faster: 0.27 s at first for that division, 0.87 for the unrolled product.
+  One division over host data is still light work, and moving it costs more than the CPU takes to do it.
+- **A trial on lattice-exact pays** (2026-12-17; the trial is not in either repository). Its 4D certificates come out byte
+  for byte the same by fraction-free elimination: a whole matrix a step, dividing exactly, no GCD until the end. For the
+  largest, 288 vectors and numbers to 759 bits, its own `Tri4` takes 214 s, the elimination 4.2 s on every CPU thread and
+  about 0.3 s with the GPU, plus some 25 s for the driver's first build of ten widths, 3 once cached. Its widths are
+  bounded beforehand, so nothing reruns.
+- **State a quotient's width.** There a dividend is three times as wide as its quotient. Stating that to `divideExact` took
+  the kernels from about 160 ms to 120. It did not shorten the build.
+- **Unrolling has a limit, and the driver sets it.** A first build took about 0.1 s at 256 bits, 1.1 at 1024 and 8 to 13
+  at 2048, nearly all of it the driver's, which then caches it. Past 1024 bits, build in the background or lower the
+  product as a loop.
+
 ## Open questions
 
 - **Tier widths**: which to lower ahead, and whether to grow by doubling.
 - **Decimal rounding**: which modes to offer (half-even at least), and whether scale is per value or per kernel.
 - **Bit-width inference in the first version**, or reactive tiers only at first.
-- **Where the type lives**: in `core` itself, or a layer above it with its lowering as a pass into `core`, as
-  `BranchFusion` is a pass over it.
 - **Limb base**: binary limbs, or 10^9 for decimals, whose input and output are then trivial and whose arithmetic is
   dearer.
