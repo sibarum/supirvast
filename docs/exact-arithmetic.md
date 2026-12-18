@@ -1,6 +1,6 @@
 # Exact arithmetic: big integers and big decimals in vastir
 
-Status: **design; steps 1 to 6, 8 and 11 of the plan are built; step 7 was tried and not kept.** Drafted 2026-12-14. Beyond that and the shift semantics (see
+Status: **design; steps 1 to 6, 8, 11 and the straight-line part of 9 are built; step 7 was tried and not kept.** Drafted 2026-12-14. Beyond that and the shift semantics (see
 *What `core` needs*) nothing here exists yet; what is left to settle is listed at the end.
 
 ## The problem
@@ -109,6 +109,8 @@ refinement). Tried, and not kept: see step 7.
 - **Bit counting.** Done (step 2): `HIGHEST_BIT`, `LOWEST_BIT` and `BIT_COUNT`. Division normalizes its divisor with
   the first, and a binary GCD strips factors of two with the second.
 - **Clustered subgroup operations**, for lanes per number below the subgroup size. Listed as not yet supported.
+- **Shuffles in uniform control flow.** Only at the top level now; a loop over a number spread on a subgroup needs
+  them inside control flow that is uniform over the subgroup.
 - **Per-invocation arrays.** `core` has no array type for locals. A fixed width can unroll into scalar locals; wide
   numbers at one lane per number need an array, or limbs in workgroup memory.
 
@@ -178,7 +180,15 @@ At the end of milestone 2, exact integers that widen themselves: the first versi
    `BigSumKernelTest`: bounds from 1 to 1023 bits, and dot products in passes, CPU == GPU == `BigInteger`.
 9. **Lanes per number above 1**: a subgroup per number on the subgroup scans there are, then a workgroup, then
    clustered subgroup operations for the sizes between. Very wide numbers at one lane each need per-invocation arrays
-   here, or limbs in workgroup memory.
+   here, or limbs in workgroup memory. A subgroup per number is done (2026-12-18) for straight-line work:
+   `SpreadLimbLowering`, every number at one width of `32 k` limbs, `k` a lane, `k` a power of two. A sum settles its
+   carries with a lookahead scan across the lanes. A product multiplies the magnitudes at runs of the narrowest power
+   of two of limbs that holds the wider in 32 runs: one number's runs are passed to every lane in turn while the
+   other's go round the subgroup, so a lane does `32 j^2` steps, not the square of the width, and the columns' carries
+   are settled the same way. Comparisons, fits and the guard reduce over the subgroup. Shifts, division, exact
+   division, the GCD and loops are refused: `core` takes shuffles only at a kernel's top level, so a loop needs them
+   allowed in control flow uniform over a subgroup, which one number to a subgroup gives, and division needs a loop.
+   A workgroup per number and the sizes between are not built.
 10. **The auto-tuner**: lanes per number and headroom swept on the probe's per-pass timing, any dial pinnable.
 
 **Milestone 4: beyond integers.**
@@ -282,6 +292,12 @@ same without the two fixes below. Runs differ by up to half as much again, the l
   the reactive `TieredKernel` against one that chose each item's tier from its inputs' widths: 32 to 37 ms against 46 to
   54 for 100 000 items, 143 to 160 against 207 to 227 for 400 000. Choosing took 58 to 70 ms of that on the host; the
   reruns it saved, a third of the items, cost the device next to nothing.
+- **A subgroup per number pays from 4096 bits.** Signed products, data resident, best of eight, one number to a lane
+  (`LimbLowering`) against one to a subgroup (`SpreadLimbLowering`) and `BigInteger` on every thread: at 4096 bits,
+  100 000 products take 12.4 ms against 4.0 and 39, and 100 take 0.39 against 0.03; at 8192 bits 12.3 ms against
+  302 on the CPU, a width one lane a number could not reasonably build. Built in 0.9 s at 4096 bits where one lane a
+  number took 31, as its registers ran out. At 2048 bits the subgroup is faster for small batches and slower for
+  large; below that, one lane a number wins throughout.
 - **Unrolling has a limit, and the driver sets it.** A first build took about 0.1 s at 256 bits, 1.1 at 1024 and 8 to 13
   at 2048, nearly all of it the driver's, which then caches it. Past 1024 bits, build in the background or lower the
   product as a loop.

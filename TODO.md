@@ -110,7 +110,8 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
       a narrower bound kept it (step 4), and `TieredKernel`, which runs again wider only what did not fit (step 5).
       Division, exact division and the GCD (step 6). Sums over a subgroup (step 8, `BigSumKernelTest`).
       Decimals, rounded as `BigDecimal` rounds and run again wider where an error leaves a rounding open (step 11,
-      `DecimalKernelTest`).
+      `DecimalKernelTest`). A number spread over a subgroup for thousands of bits, straight-line work only (step 9,
+      `SpreadLimbLoweringTest`).
 - [x] Relax 32-bit-only — full numeric type system, every step CPU==GPU verified on real hardware:
       - *Unsigned end-to-end* — new `Expr.Bitcast` (same-width reinterpret, `OpBitcast`) lets a kernel read an
         i32 buffer element, drive unsigned `OpUDiv`/`OpUMod`/`OpShiftRightLogical`/`OpU{Less,Greater}Than`, then
