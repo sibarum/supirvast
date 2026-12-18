@@ -325,8 +325,15 @@ public final class LimbLowering implements BigLowering {
         }
     }
 
-    @Override
-    public Expr fitted(Body body) {
+@Override
+public void lose(Body body, Expr condition) {
+    if (lost != null) {
+        body.set(lost, or(v(lost), new Expr.Select(condition, word(1), ZERO)));
+    }
+}
+
+@Override
+public Expr fitted(Body body) {
         if (lost == null) {
             throw new IllegalStateException("nothing is watching: call guard first");
         }

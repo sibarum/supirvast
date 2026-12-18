@@ -79,8 +79,14 @@ public interface BigLowering {
      */
     void guard(Body body);
 
-    /**
-     * Whether every value fitted since {@link #guard} kept its bound, as a {@code core} bool: exactly so, at the bound
+/**
+ * Makes {@link #fitted} false where {@code condition} holds: for a result that is wrong, or not known to be right, in
+ * a way no fit sees. Nothing, while nothing is watching.
+ */
+void lose(Body body, Expr condition);
+
+/**
+ * Whether every value fitted since {@link #guard} kept its bound, as a {@code core} bool: exactly so, at the bound
      * itself too. While it is true every number is right. Once it is false it stays false, and any number computed
      * since may be anything, so a loop that a comparison of big integers ends must also end on this, or may never.
      */

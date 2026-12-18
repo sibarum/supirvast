@@ -1,6 +1,6 @@
 # Exact arithmetic: big integers and big decimals in vastir
 
-Status: **design; steps 1 to 6 and 8 of the plan are built.** Drafted 2026-12-14. Beyond that and the shift semantics (see
+Status: **design; steps 1 to 6, 8 and 11 of the plan are built.** Drafted 2026-12-14. Beyond that and the shift semantics (see
 *What `core` needs*) nothing here exists yet; what is left to settle is listed at the end.
 
 ## The problem
@@ -177,7 +177,14 @@ At the end of milestone 2, exact integers that widen themselves: the first versi
 
 **Milestone 4: beyond integers.**
 
-11. **Big decimals**: scale, rounding modes, and an upgrade guard driven by the error bound.
+11. **Big decimals.** Done (2026-12-17): `DecimalExpr`, an unscaled big integer and a scale fixed when the kernel is built,
+    as a bound is; add, subtract and multiply exact. `DecimalLowering` rounds as `BigDecimal` does, to a scale or in
+    dividing, by all eight `RoundingMode`s; one that `UNNECESSARY` forbids makes `fitted` false, through the new
+    `BigLowering.lose`. The guard is `roundWithin`: a value known to within an error its author states is rounded
+    right, or `fitted` is false and `TieredKernel` runs it again at a wider working scale. The error is stated rather
+    than tracked, which is all a sum of roundings needs; interval arithmetic can come when something needs more.
+    `DecimalKernelTest`: every mode on values beside every kind of step, CPU == GPU == `BigDecimal`; and 400 harmonic
+    numbers to 30 places, 82 of them run again at 44 places after 34 left their rounding open, every one exact.
 12. **NTT multiplication** for very large numbers across lanes.
 
 ## First user
@@ -265,7 +272,7 @@ same without the two fixes below. Runs differ by up to half as much again, the l
 ## Open questions
 
 - **Tier widths**: which to lower ahead, and whether to grow by doubling.
-- **Decimal rounding**: which modes to offer (half-even at least), and whether scale is per value or per kernel.
+- **Decimal rounding**: settled by step 11. All eight modes, and a scale per value, fixed when the kernel is built.
 - **Bit-width inference in the first version**, or reactive tiers only at first.
 - **Limb base**: binary limbs, or 10^9 for decimals, whose input and output are then trivial and whose arithmetic is
   dearer.
