@@ -265,6 +265,10 @@ same without the two fixes below. Runs differ by up to half as much again, the l
   against 3 to 5. Summing costs less than multiplying, and the whole can take less time than storing the products would.
   Settling the carries once, rather than adding whole numbers lane to lane, takes up to a quarter off at 1024 bits and
   nothing at 128.
+- **Decimals cost what integer division does.** 100 000 items, data resident, against `BigDecimal` on every CPU thread: at
+  1024 bits a rounding to 10 fewer places takes 0.05 ms against 2.7, a quotient to 20 places 0.11 against 4.1 to 4.8,
+  and `roundWithin`, two roundings, 0.08. Below 512 bits the device's times are mostly a dispatch's fixed cost, about
+  0.03 ms. One rounding over host data is light work, as one division is.
 - **Unrolling has a limit, and the driver sets it.** A first build took about 0.1 s at 256 bits, 1.1 at 1024 and 8 to 13
   at 2048, nearly all of it the driver's, which then caches it. Past 1024 bits, build in the background or lower the
   product as a loop.
