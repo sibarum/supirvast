@@ -1,6 +1,6 @@
 # Exact arithmetic: big integers and big decimals in vastir
 
-Status: **design; steps 1 to 6, 8 and 11 of the plan are built.** Drafted 2026-12-14. Beyond that and the shift semantics (see
+Status: **design; steps 1 to 6, 8 and 11 of the plan are built; step 7 was tried and not kept.** Drafted 2026-12-14. Beyond that and the shift semantics (see
 *What `core` needs*) nothing here exists yet; what is left to settle is listed at the end.
 
 ## The problem
@@ -97,7 +97,7 @@ when it breaks. Here on the GPU, by batch.
 **Prediction before reaction.** Integer growth is bounded: a sum needs one bit more than its wider operand, a product
 the two operands' bit lengths together. A bit-width inference pass over straight-line code can pick the tier up
 front; reaction is then needed only where a loop's count depends on the data (exponentiation chains, iterative
-refinement).
+refinement). Tried, and not kept: see step 7.
 
 ## What `core` needs
 
@@ -164,7 +164,13 @@ At the end of milestone 2, exact integers that widen themselves: the first versi
    binary. Each a loop over limbs, so its code grows with the width and not its square. Dividing by zero trips the
    guard. A GCD's passes depend on the numbers, so its lanes wait for the slowest. `BigIntegerKernelTest`, on limbs
    picked to put an estimated quotient limb wrong.
-7. **Bit-width inference** (optional; see *Open questions*): the tier chosen ahead for straight-line code.
+7. **Bit-width inference** (optional). Tried and not kept (2026-12-17). A lowering that wrote nothing and only worked out
+   bounds was run over the author's kernel at each item's input widths, and each item started at the narrowest tier
+   sure to hold it; kernels with a loop of their own were left to the tiers. Every item then ran once instead of a third
+   of them twice, and `TieredKernel` was slower: picking the tiers on the host cost as much as the reruns it saved, and
+   with that cost left out it would only tie (see *Measured*). The reason is structural: the bounds can be known ahead
+   only where there is no loop, and a kernel with no loop is cheap to run again. Where a failed attempt is dear, loops of
+   divisions or GCDs, nothing can be known ahead. The patch is not in the repository; the measurement is.
 8. **Sums across lanes.** Done (2026-12-17): `BigLowering.sum`, over a subgroup, exact, every lane given the total. A number
    is cut into digits that leave a word room for every lane's (27 bits for 32 lanes), each digit summed by itself and
    the carries settled once. A batch is summed in passes, each a 32nd of the last; the host writes those, as there is
@@ -272,6 +278,10 @@ same without the two fixes below. Runs differ by up to half as much again, the l
   1024 bits a rounding to 10 fewer places takes 0.05 ms against 2.7, a quotient to 20 places 0.11 against 4.1 to 4.8,
   and `roundWithin`, two roundings, 0.08. Below 512 bits the device's times are mostly a dispatch's fixed cost, about
   0.03 ms. One rounding over host data is light work, as one division is.
+- **Choosing tiers ahead does not pay.** `x·y + z` over inputs of random widths, tiers 256, 512 and 1024, best of ten,
+  the reactive `TieredKernel` against one that chose each item's tier from its inputs' widths: 32 to 37 ms against 46 to
+  54 for 100 000 items, 143 to 160 against 207 to 227 for 400 000. Choosing took 58 to 70 ms of that on the host; the
+  reruns it saved, a third of the items, cost the device next to nothing.
 - **Unrolling has a limit, and the driver sets it.** A first build took about 0.1 s at 256 bits, 1.1 at 1024 and 8 to 13
   at 2048, nearly all of it the driver's, which then caches it. Past 1024 bits, build in the background or lower the
   product as a loop.
@@ -280,6 +290,5 @@ same without the two fixes below. Runs differ by up to half as much again, the l
 
 - **Tier widths**: which to lower ahead, and whether to grow by doubling.
 - **Decimal rounding**: settled by step 11. All eight modes, and a scale per value, fixed when the kernel is built.
-- **Bit-width inference in the first version**, or reactive tiers only at first.
 - **Limb base**: binary limbs, or 10^9 for decimals, whose input and output are then trivial and whose arithmetic is
   dearer.
