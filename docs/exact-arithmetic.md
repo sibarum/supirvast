@@ -220,6 +220,9 @@ Not built until a workload asks for it: a real workload whose profile, with lane
 tuned, is dominated by multiplication. The contracts keep the door open: ring and ordering classes (2), a bound the
 moduli can be chosen from (3), boundaries to convert at (4), and a guard a redundant modulus can answer (5).
 
+**One kernel over any of these.** A kernel written once and built as float32, big integers, decimals or rationals is
+not a feature of this layer: it is a template, with these lowerings as its bindings. See docs/templates.md.
+
 ## Measured
 
 2026-12-15, RTX 5070 Ti Laptop against `BigInteger` on the 20 threads of a Core Ultra 7 255HX. Best of five to ten runs,
