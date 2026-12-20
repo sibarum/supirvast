@@ -6,14 +6,18 @@ import dev.supirvast.vastir.core.Expr;
 import dev.supirvast.vastir.core.Function;
 import dev.supirvast.vastir.core.LocalVar;
 import dev.supirvast.vastir.core.Region;
+import dev.supirvast.vastir.core.SourceFile;
+import dev.supirvast.vastir.core.SourceSpan;
 import dev.supirvast.vastir.core.Statement;
 import dev.supirvast.vastir.type.Type;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -198,6 +202,73 @@ class BranchFusionTest {
                         Region.of(new Statement.BufferStore(OUT, GID, i(2)))),
                 new Statement.ReturnVoid());
         assertSame(original, BranchFusion.apply(original));
+    }
+
+    private static final SourceFile FILE = new SourceFile("k.vast", "\n".repeat(20));
+
+    /** {@code statements}, written on consecutive lines from {@code line}. */
+    private static Region lines(int line, Statement... statements) {
+        List<SourceSpan> spans = new ArrayList<>();
+        for (int i = 0; i < statements.length; i++) {
+            spans.add(FILE.span(line + i, 1, line + i, 1));
+        }
+        return new Region(List.of(statements), spans);
+    }
+
+    private static void assertEverySpanned(Region region) {
+        for (int i = 0; i < region.statements().size(); i++) {
+            Statement s = region.statements().get(i);
+            assertNotNull(region.span(i), () -> "no span on " + s);
+            if (s instanceof Statement.If f) {
+                assertEverySpanned(f.thenRegion());
+                assertEverySpanned(f.elseRegion());
+            } else if (s instanceof Statement.While w) {
+                assertEverySpanned(w.body());
+            }
+        }
+    }
+
+    /**
+     * A fused statement is written where the then side's was; the branch's condition, now a declaration, where the
+     * branch was; what is not touched keeps its own.
+     */
+    @Test
+    void fusedStatementsKeepTheSpansTheyCameFrom() {
+        LocalVar x = new LocalVar("x", I32);
+        LocalVar a = new LocalVar("a", I32);
+        LocalVar b = new LocalVar("b", I32);
+        Function fused = BranchFusion.apply(new Function("main", new Type.FunctionType(Type.VOID, List.of()), lines(1,
+                new Statement.DeclareVar(x, new Expr.BufferLoad(IN, GID)),
+                new Statement.If(divergent(),
+                        lines(3, new Statement.DeclareVar(a, bin(BinaryOp.MUL, read(x), i(2))),
+                                new Statement.BufferStore(OUT, GID, bin(BinaryOp.ADD, read(a), i(1)))),
+                        lines(5, new Statement.DeclareVar(b, bin(BinaryOp.MUL, read(x), i(3))),
+                                new Statement.BufferStore(OUT, GID, bin(BinaryOp.ADD, read(b), i(1))))),
+                new Statement.ReturnVoid())));
+
+        assertEquals(0, count(body(fused), Statement.If.class), () -> body(fused).toString());
+        assertEverySpanned(fused.body());
+        List<Integer> lines = fused.body().spans().stream().map(SourceSpan::line).toList();
+        assertEquals(List.of(1, 2, 3, 4, 3), lines);
+    }
+
+    /** A branch left in place, a loop rebuilt around a fused branch, and what was renamed keep their spans. */
+    @Test
+    void rebuiltRegionsKeepTheirSpans() {
+        LocalVar k = new LocalVar("k", I32);
+        Statement inner = new Statement.If(bin(BinaryOp.LESS_THAN, read(k), GID),
+                lines(4, new Statement.BufferStore(OUT, GID, bin(BinaryOp.MUL, read(k), i(3)))),
+                lines(6, new Statement.BufferStore(OUT, GID, bin(BinaryOp.MUL, GID, i(3)))));
+        Function fused = BranchFusion.apply(new Function("main", new Type.FunctionType(Type.VOID, List.of()), lines(1,
+                new Statement.DeclareVar(k, i(0)),
+                new Statement.While(bin(BinaryOp.LESS_THAN, read(k), i(4)), lines(3,
+                        inner,
+                        new Statement.Assign(k, bin(BinaryOp.ADD, read(k), i(1))))),
+                new Statement.ReturnVoid())));
+        assertEverySpanned(fused.body());
+        Statement.While loop = (Statement.While) body(fused).get(1);
+        assertEquals(2, fused.body().span(1).line());
+        assertEquals(List.of(3, 4, 4), loop.body().spans().stream().map(SourceSpan::line).toList());
     }
 
     /** Branches inside a loop and inside a branch are reached. */

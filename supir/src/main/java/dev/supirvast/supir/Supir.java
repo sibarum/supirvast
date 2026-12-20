@@ -28,11 +28,20 @@ public final class Supir {
      * @throws SupirParseException on any lex, parse, or resolution error (carries the offending {@link Span})
      */
     public static CoreModule parseModule(String source) {
+        return parseModule("<supir>", source);
+    }
+
+    /**
+     * {@link #parseModule(String)}, naming the source: each statement of the module carries a {@link
+     * dev.supirvast.vastir.core.SourceSpan} into {@code name}, which a debugger and a SPIR-V module's line
+     * information show.
+     */
+    public static CoreModule parseModule(String name, String source) {
         // Parsing is where a shader pipeline first spends real time, and it spends it once per kernel at
         // startup - which is exactly the cost that presents as "the app hangs for a second on launch"
         // rather than as a frame-rate problem, and so never shows up in a per-frame measurement.
         try (Zone z = Probe.zone(Lane.SHADER, "parse")) {
-            return Parser.parse(source);
+            return Parser.parse(name, source);
         }
     }
 

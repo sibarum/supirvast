@@ -8,7 +8,9 @@ import dev.supirvast.vastir.core.Expr;
 import dev.supirvast.vastir.core.Function;
 import dev.supirvast.vastir.core.InterfaceVar;
 import dev.supirvast.vastir.core.MathFn;
+import dev.supirvast.vastir.core.Region;
 import dev.supirvast.vastir.core.ShaderStage;
+import dev.supirvast.vastir.core.SourceSpan;
 import dev.supirvast.vastir.core.Statement;
 import dev.supirvast.vastir.core.UnaryOp;
 import dev.supirvast.vastir.type.Type;
@@ -31,6 +33,37 @@ class ParserTest {
     /** The initializer of the first statement, written as {@code x = <rhs>}. */
     private static Expr exprOf(String rhs) {
         return ((Statement.DeclareVar) body("x = " + rhs).getFirst()).initializer();
+    }
+
+    /** Each statement carries where it was written, nested ones too, into the file the source was named as. */
+    @Test
+    void statementsCarryTheirSpans() {
+        String src = """
+                compute main local_size(1, 1, 1) {
+                  buffer data: i32 @binding 0
+
+                  sum = 0
+                  i = 0
+                  loop while lt i, 10 {
+                    v = data[i]
+                    sum = add sum, v
+                    i = add i, 1
+                  }
+                  store_result sum
+                  ret
+                }
+                """;
+        Region body = Supir.parseModule("sum.supir", src).functions().getFirst().body();
+
+        assertEquals(List.of("4:3", "5:3", "6:3", "11:3", "12:3"),
+                body.spans().stream().map(s -> s.line() + ":" + s.column()).toList());
+        SourceSpan loop = body.span(2);
+        assertEquals("sum.supir", loop.file().name());
+        assertEquals(src, loop.file().text());
+        assertEquals(10, loop.endLine(), "a loop's span runs to its closing brace");
+        Statement.While w = assertInstanceOf(Statement.While.class, body.statements().get(2));
+        assertEquals(List.of(7, 8, 9), w.body().spans().stream().map(SourceSpan::line).toList());
+        assertEquals("<supir>", Supir.parseModule(src).functions().getFirst().body().span(0).file().name());
     }
 
     @Test

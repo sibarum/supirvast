@@ -74,11 +74,21 @@ TODO.md plans `kernel` above `core`, with feeder passes and a legalization to `c
 and needs of it:
 
 - **`Struct` and fixed `Array`** in `type`, already planned. They also give multi-word returns.
-- **Source spans on every node, with provenance.** `core` carries none today; Supir has a `Span` for its own
-  diagnostics only. A node written by expansion has a chain: the quoted line it came from, the macro that holds that
-  line, and each call site that expanded it, outermost last. The chain goes through `kernel` into `core`, is kept by
-  every pass that rewrites a node, and is emitted on the GPU as SPIR-V debug lines and on the CPU as Truffle source
-  sections. Every tool below needs it, so it comes first.
+- **Source spans on every node, with provenance.** A node written by expansion has a chain: the quoted line it came
+  from, the macro that holds that line, and each call site that expanded it, outermost last. The chain goes through
+  `kernel` into `core`, is kept by every pass that rewrites a node, and is emitted on the GPU as SPIR-V debug lines
+  and on the CPU as Truffle source sections. Every tool below needs it, so it comes first.
+
+  **Built (2026-12-20): spans in `core`, per statement.** A `SourceSpan` is a range of a `SourceFile` (a name and the
+  text). `Region` keeps one per statement, alongside its statements and left out of its equality, so statements stay
+  plain values and a pass that compares them sees what it always did. `Body.at(span)` gives the statements written
+  after it a span; Supir's parser gives each statement its own (`Supir.parseModule(name, source)`); `BranchFusion`
+  and `Accelerator`'s guard keep the spans of what they keep, and a fused statement takes the span of the one it came
+  from. `CoreToSpirv` declares each file once (`OpString`, and `OpSource` with the text, continued past 200 000 bytes)
+  and puts an `OpLine` before each statement, again in a loop's condition block, and an `OpNoLine` before a statement
+  with no span. `CoreToTruffle` gives each statement node, and each node of a workgroup plan made from a statement, its
+  `SourceSection`. Still to come: spans on expressions, provenance chains (nothing expands yet), and the nodes'
+  instrumentation tags, which the debugger needs along with a registered Truffle language.
 
 `kernel` is data, as `core` is. Java builders sit on it as `Body` sits on `core`, so a program can be built from Java,
 from the language, or from both, and Java hosts can move to the language one at a time.
@@ -271,6 +281,7 @@ In order of dependency. Each step lands on its own and is useful without the one
 
 1. **`kernel` with spans.** `Struct`, fixed `Array`, spans and provenance from `kernel` to `core`, SPIR-V debug lines
    and Truffle source sections. Java builders over it. First user: `PbrShader` built through `kernel` instead of `Body`.
+   *Begun:* statement spans in `core`, through both lowerings (part 1).
 2. **The shader language, unstaged.** A parser for shader code alone: functions, structs, stages, tests. First
    acceptance test: `PbrShader` ported into the language, shorter than the original and equal to it under the harness.
 3. **Staging.** The build-time interpreter on Truffle, `comptime` parameters, typed quotes and splices, hygiene, fuel.

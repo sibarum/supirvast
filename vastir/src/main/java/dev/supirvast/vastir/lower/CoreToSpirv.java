@@ -19,6 +19,8 @@ import dev.supirvast.vastir.core.LocalVar;
 import dev.supirvast.vastir.core.Region;
 import dev.supirvast.vastir.core.ShaderStage;
 import dev.supirvast.vastir.core.SharedArray;
+import dev.supirvast.vastir.core.SourceFile;
+import dev.supirvast.vastir.core.SourceSpan;
 import dev.supirvast.vastir.core.Statement;
 import dev.supirvast.vastir.core.SubgroupOp;
 import dev.supirvast.vastir.core.UnaryOp;
@@ -36,6 +38,7 @@ import dev.supirvast.vastir.spirv.MemorySemantics;
 import dev.supirvast.vastir.spirv.Op;
 import dev.supirvast.vastir.spirv.Scope;
 import dev.supirvast.vastir.spirv.SelectionControl;
+import dev.supirvast.vastir.spirv.SourceLanguage;
 import dev.supirvast.vastir.spirv.Dim;
 import dev.supirvast.vastir.spirv.ImageFormat;
 import dev.supirvast.vastir.spirv.StorageClass;
@@ -1085,10 +1088,64 @@ public final class CoreToSpirv {
         final List<Instruction> memoryModel = new ArrayList<>();
         final List<Instruction> entryPoints = new ArrayList<>();
         final List<Instruction> executionModes = new ArrayList<>();
+        final List<Instruction> debug = new ArrayList<>(); // OpString and OpSource for the files spans name
         final List<Instruction> annotations = new ArrayList<>();
         final List<Instruction> globals = new ArrayList<>(); // types, constants, global variables
         final List<Instruction> functions = new ArrayList<>();
         private int glslStd450Id = 0;   // lazily imported on first use; 0 means "not yet imported"
+        private final Map<SourceFile, Integer> files = new HashMap<>();
+
+        /**
+         * The {@code OpString} naming {@code file}, declared on first use with an {@code OpSource} carrying its text,
+         * so a tool that reads the module (RenderDoc, Nsight) can show the source without the file at hand.
+         */
+        int file(SourceFile file) {
+            Integer known = files.get(file);
+            if (known != null) {
+                return known;
+            }
+            int id = allocateId();
+            files.put(file, id);
+            emit(debug, Op.OpString).id(id).string(file.name());
+            List<String> pieces = sourcePieces(file.text());
+            Instruction source = emit(debug, Op.OpSource)
+                    .enumValue(SourceLanguage.Unknown.value()).literal(0).id(id);
+            if (!pieces.isEmpty()) {
+                source.string(pieces.getFirst());
+            }
+            for (String piece : pieces.subList(Math.min(1, pieces.size()), pieces.size())) {
+                emit(debug, Op.OpSourceContinued).string(piece);
+            }
+            return id;
+        }
+
+        /**
+         * {@code text} cut into pieces that each fit one instruction (at most 65 535 words, the string's terminator
+         * included), never inside a character; the first goes in {@code OpSource}, the rest in
+         * {@code OpSourceContinued}.
+         */
+        private static List<String> sourcePieces(String text) {
+            final int maxBytes = 200_000;
+            List<String> pieces = new ArrayList<>();
+            int start = 0;
+            int bytes = 0;
+            int i = 0;
+            while (i < text.length()) {
+                int codePoint = text.codePointAt(i);
+                int width = codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+                if (bytes + width > maxBytes) {
+                    pieces.add(text.substring(start, i));
+                    start = i;
+                    bytes = 0;
+                }
+                bytes += width;
+                i += Character.charCount(codePoint);
+            }
+            if (start < text.length()) {
+                pieces.add(text.substring(start));
+            }
+            return pieces;
+        }
 
         int allocateId() {
             return module.allocateId();
@@ -1112,7 +1169,7 @@ public final class CoreToSpirv {
         SpirvModule finish() {
             // OpExtInstImport must follow capabilities/extensions and precede OpMemoryModel (SPIR-V layout).
             List<List<Instruction>> ordered = List.of(capabilities, extensions, extInstImports, memoryModel, entryPoints,
-                    executionModes, annotations, globals, functions);
+                    executionModes, debug, annotations, globals, functions);
             for (List<Instruction> section : ordered) {
                 section.forEach(module::add);
             }
@@ -1669,6 +1726,7 @@ public final class CoreToSpirv {
         private final List<Integer> parameterIds = new ArrayList<>();
         private final Map<BuiltIn, Integer> builtinValues = new LinkedHashMap<>(); // loaded in the entry block
         private boolean terminated;    // whether the current block already has a terminator (e.g. early return)
+        private SourceSpan statementSpan; // where the statement being lowered was written, if anywhere
 
         FunctionLowering(Builder b, TypeTable types, ConstantTable constants, OutputBuffer output,
                 KernelResources kernel, WorkgroupResources workgroup, InterfaceResources interfaceResources,
@@ -1728,12 +1786,28 @@ public final class CoreToSpirv {
         }
 
         private void lowerRegion(Region region) {
-            for (Statement statement : region.statements()) {
+            for (int i = 0; i < region.statements().size(); i++) {
                 if (terminated) {
                     break; // statements after a return in the same block are unreachable
                 }
-                lowerStatement(statement);
+                line(region.span(i));
+                lowerStatement(region.statements().get(i));
             }
+        }
+
+        /**
+         * Says the instructions that follow were written at {@code span}: an {@code OpLine}, or an {@code OpNoLine}
+         * for a statement that has no span after one that had, so that nothing written by a pass is put on a line
+         * of the source. An {@code OpLine} lasts to the end of its block, so a statement that opens blocks of its
+         * own and computes in them (a loop's condition) says it again there.
+         */
+        private void line(SourceSpan span) {
+            if (span != null) {
+                b.emit(b.functions, Op.OpLine).id(b.file(span.file())).literal(span.line()).literal(span.column());
+            } else if (statementSpan != null) {
+                b.emit(b.functions, Op.OpNoLine);
+            }
+            statementSpan = span;
         }
 
         private void lowerStatement(Statement statement) {
@@ -1993,6 +2067,7 @@ public final class CoreToSpirv {
         }
 
         private void lowerWhile(Statement.While statement) {
+            SourceSpan at = statementSpan;
             int headerLabel = b.allocateId();
             int checkLabel = b.allocateId();
             int bodyLabel = b.allocateId();
@@ -2006,6 +2081,9 @@ public final class CoreToSpirv {
 
             b.emit(b.functions, Op.OpLabel).id(checkLabel);
             terminated = false;
+            if (at != null) {
+                line(at);
+            }
             int condition = lowerExpr(statement.condition());
             b.emit(b.functions, Op.OpBranchConditional).id(condition).id(bodyLabel).id(mergeLabel);
 

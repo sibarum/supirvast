@@ -11,6 +11,7 @@ import dev.supirvast.vastir.core.MathFn;
 import dev.supirvast.vastir.core.PushConstants;
 import dev.supirvast.vastir.core.Region;
 import dev.supirvast.vastir.core.SharedArray;
+import dev.supirvast.vastir.core.SourceSpan;
 import dev.supirvast.vastir.core.Statement;
 import dev.supirvast.vastir.core.SubgroupOp;
 import dev.supirvast.vastir.core.UnaryOp;
@@ -43,40 +44,57 @@ public final class Body {
     public static final Type.Float F32 = Type.float32();
 
     private final List<Statement> statements = new ArrayList<>();
+    private final List<SourceSpan> spans = new ArrayList<>();
     private final Names names;
+    private SourceSpan at;
 
     public Body() {
-        this(new Names());
+        this(new Names(), null);
     }
 
-    private Body(Names names) {
+    private Body(Names names, SourceSpan at) {
         this.names = names;
+        this.at = at;
+    }
+
+    /**
+     * Says where the statements written from here on came from, until the next call; {@code null} for nowhere. A
+     * branch or loop body starts at the span its {@code if} or {@code while} was written at.
+     */
+    public Body at(SourceSpan span) {
+        this.at = span;
+        return this;
+    }
+
+    private void add(Statement statement) {
+        statements.add(statement);
+        spans.add(at);
     }
 
     /** Declares a new local initialised to {@code value}; the name only has to mean something to a reader. */
     public LocalVar let(String name, Expr value) {
         LocalVar variable = new LocalVar(names.fresh(name), value.type());
-        statements.add(new Statement.DeclareVar(variable, value));
+        add(new Statement.DeclareVar(variable, value));
         return variable;
     }
 
     public void set(LocalVar variable, Expr value) {
-        statements.add(new Statement.Assign(variable, value));
+        add(new Statement.Assign(variable, value));
     }
 
     public void store(Buffer buffer, Expr index, Expr value) {
-        statements.add(new Statement.BufferStore(buffer, index, value));
+        add(new Statement.BufferStore(buffer, index, value));
     }
 
     /** {@code buffer[index] = op(buffer[index], value)}, indivisibly, discarding the old value. */
     public void atomic(AtomicOp op, Buffer buffer, Expr index, Expr value) {
-        statements.add(new Statement.AtomicUpdate(op, buffer, index, value));
+        add(new Statement.AtomicUpdate(op, buffer, index, value));
     }
 
     /** {@link #atomic}, keeping the element's value from before the update in a new local. */
     public LocalVar fetchAtomic(String name, AtomicOp op, Buffer buffer, Expr index, Expr value) {
         LocalVar previous = new LocalVar(names.fresh(name), buffer.element());
-        statements.add(new Statement.AtomicUpdate(previous, op, buffer, index, value));
+        add(new Statement.AtomicUpdate(previous, op, buffer, index, value));
         return previous;
     }
 
@@ -86,25 +104,25 @@ public final class Body {
      */
     public LocalVar shuffle(String name, Statement.SubgroupShuffle.Kind kind, Expr value, Expr lane) {
         LocalVar result = new LocalVar(names.fresh(name), value.type());
-        statements.add(new Statement.SubgroupShuffle(result, kind, value, lane));
+        add(new Statement.SubgroupShuffle(result, kind, value, lane));
         return result;
     }
 
     /** {@code op} over the subgroup's lanes — the whole of it, or each lane's running scan. Top level only. */
     public LocalVar subgroup(String name, SubgroupOp op, Statement.SubgroupArithmetic.Scan scan, Expr value) {
         LocalVar result = new LocalVar(names.fresh(name), value.type());
-        statements.add(new Statement.SubgroupArithmetic(result, op, scan, value));
+        add(new Statement.SubgroupArithmetic(result, op, scan, value));
         return result;
     }
 
     /** Writes an element of workgroup memory. */
     public void sharedStore(SharedArray array, Expr index, Expr value) {
-        statements.add(new Statement.SharedStore(array, index, value));
+        add(new Statement.SharedStore(array, index, value));
     }
 
     /** {@code array[index] = op(array[index], value)}, indivisibly within the workgroup. */
     public void sharedAtomic(AtomicOp op, SharedArray array, Expr index, Expr value) {
-        statements.add(new Statement.SharedAtomicUpdate(op, array, index, value));
+        add(new Statement.SharedAtomicUpdate(op, array, index, value));
     }
 
     /**
@@ -112,12 +130,12 @@ public final class Body {
      * a kernel, never in a branch: every invocation must reach it.
      */
     public void barrier() {
-        statements.add(new Statement.Barrier());
+        add(new Statement.Barrier());
     }
 
     /** Writes a stage output, such as a fragment's colour. */
     public void write(InterfaceVar output, Expr value) {
-        statements.add(new Statement.InterfaceWrite(output, value));
+        add(new Statement.InterfaceWrite(output, value));
     }
 
     /**
@@ -125,30 +143,30 @@ public final class Body {
      * traces its own rays writes so that it occludes, and is occluded by, others sharing a depth buffer.
      */
     public void write(Builtin builtin, Expr value) {
-        statements.add(new Statement.BuiltinWrite(builtin, value));
+        add(new Statement.BuiltinWrite(builtin, value));
     }
 
     /** {@code if (condition) { then }} — the statements {@code then} writes go into the branch. */
     public void when(Expr condition, Consumer<Body> then) {
-        Body branch = new Body(names);
+        Body branch = new Body(names, at);
         then.accept(branch);
-        statements.add(new Statement.If(condition, branch.region(), Region.of()));
+        add(new Statement.If(condition, branch.region(), Region.of()));
     }
 
     /** {@code while (condition) { body }} — the condition is evaluated before every pass. */
     public void loop(Expr condition, Consumer<Body> body) {
-        Body pass = new Body(names);
+        Body pass = new Body(names, at);
         body.accept(pass);
-        statements.add(new Statement.While(condition, pass.region()));
+        add(new Statement.While(condition, pass.region()));
     }
 
     public Region region() {
-        return new Region(List.copyOf(statements));
+        return new Region(statements, spans);
     }
 
     /** Ends a {@code void} kernel. */
     public Region finish() {
-        statements.add(new Statement.ReturnVoid());
+        add(new Statement.ReturnVoid());
         return region();
     }
 

@@ -10,6 +10,8 @@ import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.ControlFlowException;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
+import com.oracle.truffle.api.source.Source;
+import com.oracle.truffle.api.source.SourceSection;
 import dev.supirvast.vastir.core.AtomicOp;
 import dev.supirvast.vastir.core.Barriers;
 import dev.supirvast.vastir.core.BinaryOp;
@@ -20,12 +22,15 @@ import dev.supirvast.vastir.core.LocalVar;
 import dev.supirvast.vastir.core.MathFn;
 import dev.supirvast.vastir.core.Region;
 import dev.supirvast.vastir.core.SharedArray;
+import dev.supirvast.vastir.core.SourceFile;
+import dev.supirvast.vastir.core.SourceSpan;
 import dev.supirvast.vastir.core.Statement;
 import dev.supirvast.vastir.core.SubgroupOp;
 import dev.supirvast.vastir.core.UnaryOp;
 import dev.supirvast.vastir.type.Type;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,6 +86,41 @@ public final class CoreToTruffle {
                         + "CoreToTruffle.lowerDispatch, which runs a kernel a whole dispatch at a time");
             }
         }
+    }
+
+    /** The language id the {@link Source}s of spans are made under. */
+    public static final String LANGUAGE_ID = "vast";
+
+    private final Map<SourceFile, Source> sources = new HashMap<>();
+
+    /**
+     * The source section of {@code span}, for a node's {@link Node#getSourceSection()}: {@code null} without a span,
+     * and an unavailable section for one that does not fit its file's text.
+     */
+    private SourceSection section(SourceSpan span) {
+        if (span == null) {
+            return null;
+        }
+        Source source = sources.computeIfAbsent(span.file(),
+                file -> Source.newBuilder(LANGUAGE_ID, file.text(), file.name()).build());
+        try {
+            int start = offset(source, span.line(), span.column());
+            int end = offset(source, span.endLine(), span.endColumn());
+            return source.createSection(start, end - start);
+        } catch (IllegalArgumentException outside) {
+            return source.createUnavailableSection();
+        }
+    }
+
+    /** The character index of {@code line:column} in {@code source}; a column may be one past its line's end. */
+    private static int offset(Source source, int line, int column) {
+        if (line > source.getLineCount()) {
+            throw new IllegalArgumentException("line " + line + " is past the end of " + source.getName());
+        }
+        if (column - 1 > source.getLineLength(line) + 1) {
+            throw new IllegalArgumentException("column " + column + " is past the end of line " + line);
+        }
+        return Math.min(source.getLineStartOffset(line) + column - 1, source.getLength());
     }
 
     /** Lowers a core function to a callable Truffle target. Calling it executes the function on the CPU. */
@@ -210,16 +250,18 @@ public final class CoreToTruffle {
     private GroupNode[] lowerGroupRegion(Region region, Ctx ctx) {
         List<GroupNode> plan = new ArrayList<>();
         List<StatementNode> phase = new ArrayList<>();
-        for (Statement statement : region.statements()) {
+        for (int i = 0; i < region.statements().size(); i++) {
+            Statement statement = region.statements().get(i);
+            SourceSection section = section(region.span(i));
             if (!Barriers.contains(statement)) {
-                phase.add(lowerStatement(statement, ctx));
+                phase.add(lowerStatement(statement, ctx).at(section));
                 continue;
             }
             if (!phase.isEmpty()) {
                 plan.add(new PhaseNode(phase.toArray(StatementNode[]::new)));
                 phase.clear();
             }
-            plan.add(switch (statement) {
+            plan.add((switch (statement) {
                 case Statement.Barrier ignored -> new BarrierNode();
                 case Statement.SubgroupArithmetic s -> new SubgroupArithmeticNode(ctx.slots().get(s.result()),
                         ctx.subgroupSize(), lowerExpr(s.value(), ctx), s.op(), s.scan(), s.value().type());
@@ -232,7 +274,7 @@ public final class CoreToTruffle {
                 case Statement.While w -> new GroupWhileNode(lowerExpr(w.condition(), ctx),
                         lowerGroupRegion(w.body(), ctx));
                 default -> throw new IllegalStateException("not a barrier or a region holding one: " + statement);
-            });
+            }).at(section));
         }
         if (!phase.isEmpty()) {
             plan.add(new PhaseNode(phase.toArray(StatementNode[]::new)));
@@ -313,8 +355,8 @@ public final class CoreToTruffle {
 
     private StatementNode[] lowerRegion(Region region, Ctx ctx) {
         List<StatementNode> nodes = new ArrayList<>();
-        for (Statement statement : region.statements()) {
-            nodes.add(lowerStatement(statement, ctx));
+        for (int i = 0; i < region.statements().size(); i++) {
+            nodes.add(lowerStatement(region.statements().get(i), ctx).at(section(region.span(i))));
         }
         return nodes.toArray(StatementNode[]::new);
     }
@@ -604,8 +646,21 @@ public final class CoreToTruffle {
         }
     }
 
+    /** A statement: runs for its effect, and says where it was written if its span did. */
     private abstract static class StatementNode extends Node {
+        private SourceSection section;
+
         abstract void execute(VirtualFrame frame);
+
+        StatementNode at(SourceSection section) {
+            this.section = section;
+            return this;
+        }
+
+        @Override
+        public SourceSection getSourceSection() {
+            return section;
+        }
     }
 
     private abstract static class ExprNode extends Node {
@@ -987,8 +1042,24 @@ public final class CoreToTruffle {
         }
     }
 
+    /**
+     * A step of the workgroup plan. One made from a statement (a barrier, a subgroup operation, a branch holding
+     * one) says where that statement was written; a phase, which is a run of them, says nothing itself.
+     */
     private abstract static class GroupNode extends Node {
+        private SourceSection section;
+
         abstract void execute(Group group);
+
+        GroupNode at(SourceSection section) {
+            this.section = section;
+            return this;
+        }
+
+        @Override
+        public SourceSection getSourceSection() {
+            return section;
+        }
     }
 
     /** A barrier-free run of statements, run to its end by each live invocation before the next starts it. */

@@ -5,6 +5,7 @@ import dev.supirvast.vastir.core.Expr;
 import dev.supirvast.vastir.core.Function;
 import dev.supirvast.vastir.core.LocalVar;
 import dev.supirvast.vastir.core.Region;
+import dev.supirvast.vastir.core.SourceSpan;
 import dev.supirvast.vastir.core.Statement;
 import dev.supirvast.vastir.core.Uniformity;
 import dev.supirvast.vastir.type.Type;
@@ -75,11 +76,14 @@ public final class BranchFusion {
 
     private final Uniformity uniformity;
     private final Map<LocalVar, Integer> references;
+    /** Where each statement, given or written here, was written: kept by identity, as statements are values. */
+    private final Map<Statement, SourceSpan> spans = new IdentityHashMap<>();
 
     private BranchFusion(Function function) {
         this.uniformity = Uniformity.of(function);
         this.references = new IdentityHashMap<>();
         countReferences(function.body(), references);
+        collectSpans(function.body());
     }
 
     /** {@code function} with every divergent branch it can fuse fused; the function itself if there is none. */
@@ -89,7 +93,7 @@ public final class BranchFusion {
         List<Statement> body = fusion.region(function.body().statements(), definite);
         return body.equals(function.body().statements())
                 ? function
-                : new Function(function.name(), function.signature(), new Region(body));
+                : new Function(function.name(), function.signature(), fusion.spanned(body));
     }
 
     // --- walking ---------------------------------------------------------------------------------------------
@@ -114,12 +118,13 @@ public final class BranchFusion {
                             && elseSide.equals(f.elseRegion().statements())) {
                         out.add(f);
                     } else {
-                        out.add(new Statement.If(f.condition(), new Region(thenSide), new Region(elseSide)));
+                        out.add(from(new Statement.If(f.condition(), spanned(thenSide), spanned(elseSide)), f));
                     }
                 }
                 case Statement.While w -> {
                     List<Statement> body = region(w.body().statements(), copy(definite));
-                    out.add(body.equals(w.body().statements()) ? w : new Statement.While(w.condition(), new Region(body)));
+                    out.add(body.equals(w.body().statements()) ? w
+                            : from(new Statement.While(w.condition(), spanned(body)), w));
                 }
                 case Statement.DeclareVar d -> {
                     out.add(d);
@@ -189,7 +194,7 @@ public final class BranchFusion {
         Set<LocalVar> known = copy(definite);
         Map<LocalVar, LocalVar> renamed = new IdentityHashMap<>();
         List<Statement> out = new ArrayList<>();
-        out.add(new Statement.DeclareVar(condition, f.condition()));
+        out.add(from(new Statement.DeclareVar(condition, f.condition()), f));
         known.add(condition);
         List<Statement> pendingThen = new ArrayList<>();
         List<Statement> pendingElse = new ArrayList<>();
@@ -202,10 +207,10 @@ public final class BranchFusion {
                 pendingThen.add(thenSide.get(ti++));
             }
             while (ei < pair[1]) {
-                pendingElse.add(rename(elseSide.get(ei++), renamed));
+                pendingElse.add(renamed(elseSide.get(ei++), renamed));
             }
             Statement thenStatement = thenSide.get(ti++);
-            Statement elseStatement = rename(elseSide.get(ei++), renamed);
+            Statement elseStatement = renamed(elseSide.get(ei++), renamed);
             Cost cost = new Cost();
             Statement merged = merge(thenStatement, elseStatement, k, sides, known, cost, false);
             if (merged == null || cost.saving() < 0) {
@@ -213,7 +218,7 @@ public final class BranchFusion {
                 pendingElse.add(elseStatement);
                 continue;
             }
-            flush(out, k, pendingThen, pendingElse);
+            flush(out, k, pendingThen, pendingElse, f);
             if (merged instanceof Statement.DeclareVar d) {
                 Statement.DeclareVar elseDeclaration = (Statement.DeclareVar) elseStatement;
                 if (elseDeclaration.variable() != d.variable()) {
@@ -221,7 +226,7 @@ public final class BranchFusion {
                 }
                 known.add(d.variable());
             }
-            out.add(merged);
+            out.add(from(merged, thenStatement));
             saving += cost.saving();
             merges++;
         }
@@ -229,20 +234,21 @@ public final class BranchFusion {
             pendingThen.add(thenSide.get(ti++));
         }
         while (ei < m) {
-            pendingElse.add(rename(elseSide.get(ei++), renamed));
+            pendingElse.add(renamed(elseSide.get(ei++), renamed));
         }
         boolean branchless = pendingThen.isEmpty() && pendingElse.isEmpty() && out.stream()
                 .noneMatch(s -> s instanceof Statement.If);
-        flush(out, k, pendingThen, pendingElse);
+        flush(out, k, pendingThen, pendingElse, f);
         if (merges == 0 || (saving <= 0 && !branchless)) {
             return null;
         }
         return out;
     }
 
-    private static void flush(List<Statement> out, Expr k, List<Statement> thenSide, List<Statement> elseSide) {
+    private void flush(List<Statement> out, Expr k, List<Statement> thenSide, List<Statement> elseSide,
+            Statement.If branch) {
         if (!thenSide.isEmpty() || !elseSide.isEmpty()) {
-            out.add(new Statement.If(k, new Region(List.copyOf(thenSide)), new Region(List.copyOf(elseSide))));
+            out.add(from(new Statement.If(k, spanned(thenSide), spanned(elseSide)), branch));
             thenSide.clear();
             elseSide.clear();
         }
@@ -624,7 +630,49 @@ public final class BranchFusion {
     }
 
     private static Region rename(Region region, Map<LocalVar, LocalVar> renamed) {
-        return new Region(region.statements().stream().map(s -> rename(s, renamed)).toList());
+        return new Region(region.statements().stream().map(s -> rename(s, renamed)).toList(), region.spans());
+    }
+
+    // --- spans ------------------------------------------------------------------------------------------------
+
+    private void collectSpans(Region region) {
+        for (int i = 0; i < region.statements().size(); i++) {
+            Statement s = region.statements().get(i);
+            if (region.span(i) != null) {
+                spans.put(s, region.span(i));
+            }
+            switch (s) {
+                case Statement.If f -> {
+                    collectSpans(f.thenRegion());
+                    collectSpans(f.elseRegion());
+                }
+                case Statement.While w -> collectSpans(w.body());
+                default -> { }
+            }
+        }
+    }
+
+    /** {@code derived}, written where {@code origin} was: a statement made from another takes its span. */
+    private Statement from(Statement derived, Statement origin) {
+        SourceSpan span = spans.get(origin);
+        if (span != null) {
+            spans.putIfAbsent(derived, span);
+        }
+        return derived;
+    }
+
+    /** {@link #rename}, keeping the span. */
+    private Statement renamed(Statement s, Map<LocalVar, LocalVar> renamed) {
+        return from(rename(s, renamed), s);
+    }
+
+    /** A region of {@code statements}, each with the span it was written at. */
+    private Region spanned(List<Statement> statements) {
+        List<SourceSpan> of = new ArrayList<>(statements.size());
+        for (Statement s : statements) {
+            of.add(spans.get(s));
+        }
+        return new Region(statements, of);
     }
 
     private static Statement rename(Statement s, Map<LocalVar, LocalVar> m) {

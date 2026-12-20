@@ -272,6 +272,12 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
       A staged shader language over it (build-time code writes shaders as typed quotes), with source spans,
       checked spaces and uniformity, and a pixel debugger on the CPU: [`docs/language.md`](docs/language.md),
       design only.
+- [x] Source spans in `core` (2026-12-20), the first piece of the above. `SourceFile`, `SourceSpan`; `Region` keeps
+      one span per statement, outside its equality. `Body.at`, `Supir.parseModule(name, source)`, and `BranchFusion`
+      keeping spans through what it rewrites. `CoreToSpirv`: `OpString`/`OpSource` (with `OpSourceContinued`) and an
+      `OpLine` per statement; `CoreToTruffle`: a `SourceSection` per statement node. `SpanTest`, `SpanLoweringTest`,
+      `SourceSpanTest` (spirv-val, and spanned == bare on CPU and GPU). *Still TODO: expression spans, provenance,
+      instrumentation tags and a registered language for the debugger.*
 - [ ] `pontif-spirv` adapter (on the Pontif side, depends on supir-vast) — `IrExpr→kernel` translation, the
       `OnGpu`-style proof/discharger registration, `RecordValue`↔columns marshalling, witness rendering. First
       milestone: a map-shaped `Iterate` over a monomorphic non-recursive Int/struct function, CPU==GPU.

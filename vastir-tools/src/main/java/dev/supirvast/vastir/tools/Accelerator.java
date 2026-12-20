@@ -10,6 +10,7 @@ import dev.supirvast.vastir.core.EntryPoint;
 import dev.supirvast.vastir.core.Expr;
 import dev.supirvast.vastir.core.Function;
 import dev.supirvast.vastir.core.Region;
+import dev.supirvast.vastir.core.SourceSpan;
 import dev.supirvast.vastir.core.Statement;
 import dev.supirvast.vastir.core.Subgroups;
 import dev.supirvast.vastir.core.UnaryOp;
@@ -554,7 +555,10 @@ public final class Accelerator implements AutoCloseable {
         List<Statement> body = new ArrayList<>();
         body.add(stopTheTail);
         body.addAll(kernel.body().statements());
-        return new Function(kernel.name(), kernel.signature(), new Region(body));
+        List<SourceSpan> spans = new ArrayList<>();
+        spans.add(null); // the guard was written here, not in the kernel's source
+        spans.addAll(kernel.body().spans());
+        return new Function(kernel.name(), kernel.signature(), new Region(body, spans));
     }
 
     /** Columns must be bound 0..n-1 (binding == slot == int[][] index) with at least one output. */

@@ -28,6 +28,10 @@ byte[] spirv = new dev.supirvast.vastir.lower.CoreToSpirv().lower(module).toByte
 Errors throw `SupirParseException` with a `line:col` location; `exception.render(source)` adds the source line
 with a caret.
 
+`Supir.parseModule(name, source)` names the source: every statement of the module carries a `SourceSpan` into it,
+which `CoreToSpirv` emits as `OpLine` (with the text in `OpSource`) and `CoreToTruffle` as source sections. The
+one-argument form names it `<supir>`.
+
 ## Example
 
 A vertex shader (`gl_Position` from the vertex index, plus a colour varying). Note how the `i32 -> f32`

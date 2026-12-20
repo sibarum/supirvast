@@ -15,6 +15,8 @@ import dev.supirvast.vastir.core.PushConstants;
 import dev.supirvast.vastir.core.Region;
 import dev.supirvast.vastir.core.ShaderStage;
 import dev.supirvast.vastir.core.SharedArray;
+import dev.supirvast.vastir.core.SourceFile;
+import dev.supirvast.vastir.core.SourceSpan;
 import dev.supirvast.vastir.core.Statement;
 import dev.supirvast.vastir.core.SubgroupOp;
 import dev.supirvast.vastir.core.Texture;
@@ -57,16 +59,22 @@ final class Parser {
     private static final Map<String, MathOp> MATH = buildMath();
 
     private final List<Lexer.Token> tokens;
+    private final SourceFile file;
     private int index = 0;
     private final Scope moduleScope = new Scope();
     private final CoreModule module = new CoreModule();
 
-    private Parser(List<Lexer.Token> tokens) {
+    private Parser(List<Lexer.Token> tokens, SourceFile file) {
         this.tokens = tokens;
+        this.file = file;
     }
 
     static CoreModule parse(String source) {
-        return new Parser(new Lexer(source).tokenize()).run();
+        return parse("<supir>", source);
+    }
+
+    static CoreModule parse(String name, String source) {
+        return new Parser(new Lexer(source).tokenize(), new SourceFile(name, source)).run();
     }
 
     private CoreModule run() {
@@ -154,6 +162,7 @@ final class Parser {
     private Region block(Scope scope) {
         expect(Lexer.Kind.LBRACE, "{");
         List<Statement> statements = new ArrayList<>();
+        List<SourceSpan> spans = new ArrayList<>();
         while (peek().kind() != Lexer.Kind.RBRACE) {
             if (peek().kind() == Lexer.Kind.EOF) {
                 throw new SupirParseException(peek().span(), "unbalanced '{' — missing '}'");
@@ -162,11 +171,18 @@ final class Parser {
             if (word != null && isDecl(word)) {
                 declaration(scope);
             } else {
+                Span first = peek().span();
                 statements.add(statement(scope));
+                spans.add(sourceSpan(first.through(tokens.get(index - 1).span())));
             }
         }
         expect(Lexer.Kind.RBRACE, "}");
-        return new Region(statements);
+        return new Region(statements, spans);
+    }
+
+    /** A parser span, as the {@link SourceSpan} a statement carries into {@code core}. */
+    private SourceSpan sourceSpan(Span span) {
+        return file.span(span.startLine(), span.startCol(), span.endLine(), span.endCol());
     }
 
     private static boolean isDecl(String word) {
