@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SupirVast canvas ubershader on WebGPU</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; padding: 24px; background: #0e1219; color: #c9d2e0; font: 14px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  p { margin: 0 0 16px; max-width: 960px; color: #8f9bb0; }
+  canvas { display: block; width: 960px; height: 600px; border-radius: 8px; cursor: default; }
+  #status { margin-top: 12px; font: 12px/1.6 ui-monospace, monospace; white-space: pre-wrap; max-width: 960px; }
+  .error { color: #ff8a8a; }
+</style>
+</head>
+<body>
+<h1>The vexelray canvas ubershader, running on WebGPU</h1>
+<p>The vertex and fragment shaders are the real SupirVast SPIR-V from the vexelray-canvas jar, translated to WGSL by
+  naga. The vertices and shadelet tables are written by the real Java <code>Canvas</code> and <code>LookTable</code>.
+  Hover an element to swap in its hover look; drag one to move it. The node's stroke width and the ring's offset are
+  per-instance values, rewritten in the tables every frame.</p>
+<canvas id="view" width="960" height="600"></canvas>
+<div id="status">loading…</div>
+<script type="module">
+const status = document.getElementById('status');
+const started = performance.now();
+const log = (line, cls) => {
+  const span = document.createElement('div');
+  if (cls) span.className = cls;
+  span.textContent = `${((performance.now() - started) / 1000).toFixed(2).padStart(6)}s  ${line}`;
+  status.appendChild(span);
+};
+status.textContent = '';
+
+async function load(path, kind) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(`${path}: ${r.status} (run build.sh first)`);
+  return kind === 'json' ? r.json() : kind === 'text' ? r.text() : new Float32Array(await r.arrayBuffer());
+}
+
+async function main() {
+  if (!navigator.gpu) throw new Error('this browser has no WebGPU (navigator.gpu is undefined)');
+  log('requesting a WebGPU adapter');
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error('no WebGPU adapter');
+  const device = await adapter.requestDevice();
+  device.addEventListener('uncapturederror', e => log('GPU error: ' + e.error.message, 'error'));
+  const info = adapter.info || {};
+  log(`adapter: ${[info.vendor, info.architecture, info.description].filter(Boolean).join(' / ') || 'unknown'}`);
+
+  const scene = await load('out/scene.json', 'json');
+  const [normal, hover, tables, vertSrc, fragSrc] = await Promise.all([
+    load('out/vertices.bin'), load('out/hover-vertices.bin'), load('out/tables.bin'),
+    load('out/canvas.vert.wgsl', 'text'), load(`out/${scene.fragment}.wgsl`, 'text')]);
+  log(`scene: ${scene.elements.length} elements, ${normal.length / 27} vertices, ${tables.length} table floats; ` +
+      `fragment ${scene.fragment} (${(fragSrc.length / 1024).toFixed(0)} KB of WGSL)`);
+
+  const t0 = performance.now();
+  log('compiling shaders');
+  const vertModule = device.createShaderModule({ label: 'canvas.vert', code: vertSrc });
+  const fragModule = device.createShaderModule({ label: scene.fragment, code: fragSrc });
+  for (const [name, m] of [['canvas.vert', vertModule], [scene.fragment, fragModule]]) {
+    const ci = await m.getCompilationInfo();
+    for (const msg of ci.messages) {
+      log(`${name} ${msg.type} ${msg.lineNum}:${msg.linePos}: ${msg.message}`, msg.type === 'error' ? 'error' : '');
+    }
+  }
+
+  const context = document.getElementById('view').getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  context.configure({ device, format, alphaMode: 'opaque' });
+
+  // The canvas vertex: 27 floats, at the offsets and locations CanvasVertex declares.
+  const attr = (shaderLocation, offset, n) =>
+    ({ shaderLocation, offset, format: n === 1 ? 'float32' : `float32x${n}` });
+  device.pushErrorScope('validation');
+  const pipeline = await device.createRenderPipelineAsync({
+    label: 'canvas',
+    layout: 'auto',
+    vertex: {
+      module: vertModule, entryPoint: 'main',
+      buffers: [{ arrayStride: 108, attributes: [
+        attr(0, 0, 2), attr(1, 8, 4), attr(2, 24, 2), attr(3, 32, 2), attr(4, 40, 4),
+        attr(5, 56, 4), attr(6, 72, 4), attr(7, 88, 4), attr(8, 104, 1)] }],
+    },
+    fragment: {
+      module: fragModule, entryPoint: 'main',
+      // The ubershader ends in straight alpha.
+      targets: [{ format, blend: {
+        color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+        alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }],
+    },
+    primitive: { topology: 'triangle-list' },
+  });
+  const pipelineError = await device.popErrorScope();
+  if (pipelineError) throw new Error('pipeline: ' + pipelineError.message);
+  log(`pipeline built in ${(performance.now() - t0).toFixed(0)} ms`);
+
+  // No text or images in this scene: the atlas and the image are 1x1 white, as a canvas with no images binds.
+  const white = () => {
+    const t = device.createTexture({ size: [1, 1], format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    device.queue.writeTexture({ texture: t }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1]);
+    return t.createView();
+  };
+  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const tablesBuffer = device.createBuffer({ label: 'shadeletTables', size: tables.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(tablesBuffer, 0, tables);
+  const vertexBuffer = device.createBuffer({ label: 'vertices', size: normal.byteLength,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+
+  // 'auto' layouts keep only the bindings the shader uses, so build each group from what the pipeline reports.
+  const group = (index, entries) => {
+    try {
+      return device.createBindGroup({ layout: pipeline.getBindGroupLayout(index), entries });
+    } catch (e) {
+      return null;
+    }
+  };
+  const groups = [
+    group(0, [{ binding: 0, resource: white() }, { binding: 1, resource: sampler }]),
+    group(1, [{ binding: 0, resource: white() }, { binding: 1, resource: sampler }]),
+    group(2, [{ binding: 0, resource: { buffer: tablesBuffer } }]),
+  ];
+
+  // Interaction: which element is hovered, and how far each has been dragged (in canvas pixels).
+  const W = scene.width, H = scene.height, F = scene.floatsPerVertex;
+  const offsets = scene.elements.map(() => [0, 0]);
+  // Paint order, back to front: the canvas paints in submission order, so a picked element moves to the end.
+  const order = scene.elements.map((_, i) => i);
+  let hovered = -1, dragging = -1, last = null;
+  const view = document.getElementById('view');
+  const hit = (px, py) => {
+    for (let k = order.length - 1; k >= 0; k--) {
+      const i = order[k], e = scene.elements[i], [dx, dy] = offsets[i];
+      if (px >= e.x + dx && px <= e.x + dx + e.w && py >= e.y + dy && py <= e.y + dy + e.h) return i;
+    }
+    return -1;
+  };
+  const at = ev => { const r = view.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+  view.addEventListener('pointermove', ev => {
+    const [px, py] = at(ev);
+    if (dragging >= 0) {
+      offsets[dragging][0] += px - last[0];
+      offsets[dragging][1] += py - last[1];
+      last = [px, py];
+    } else {
+      hovered = hit(px, py);
+      view.style.cursor = hovered >= 0 ? 'grab' : 'default';
+    }
+  });
+  view.addEventListener('pointerdown', ev => {
+    const [px, py] = at(ev);
+    dragging = hit(px, py);
+    if (dragging >= 0) {
+      order.splice(order.indexOf(dragging), 1);
+      order.push(dragging);
+      last = [px, py];
+      view.setPointerCapture(ev.pointerId);
+      view.style.cursor = 'grabbing';
+    }
+  });
+  view.addEventListener('pointerup', () => { dragging = -1; view.style.cursor = hovered >= 0 ? 'grab' : 'default'; });
+  view.addEventListener('pointerleave', () => { if (dragging < 0) hovered = -1; });
+
+  const work = new Float32Array(normal.length);
+  const one = new Float32Array(1);
+  let frames = 0, since = performance.now();
+  function frame(now) {
+    // Vertices: each element from its normal or hover drawing, moved by its drag. Moving a canvas vertex moves
+    // its clip-space position and the canvas position its clip is evaluated at (clipRs.xy); its local frame stays.
+    let next = 0;
+    order.forEach(i => {
+      const e = scene.elements[i];
+      const src = i === hovered || i === dragging ? hover : normal;
+      const from = (src === hover ? e.hoverFirst : e.first) * F;
+      work.set(src.subarray(from, from + e.count * F), next * F);
+      const [dx, dy] = offsets[i];
+      for (let v = next; v < next + e.count; v++) {
+        const o = v * F;
+        work[o] += dx * 2 / W;
+        work[o + 1] += dy * 2 / H;
+        work[o + 18] += dx;
+        work[o + 19] += dy;
+      }
+      next += e.count;
+      // Per-instance values: rewritten in the element's record, as the canvas rewrites its records each frame.
+      for (const a of e.animated) {
+        one[0] = a.base + a.amplitude * Math.sin(now / 450);
+        device.queue.writeBuffer(tablesBuffer, a.offset * 4, one);
+      }
+    });
+    device.queue.writeBuffer(vertexBuffer, 0, work);
+
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({ colorAttachments: [{
+      view: context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store',
+      clearValue: { r: 0.075, g: 0.09, b: 0.125, a: 1 } }] });
+    pass.setPipeline(pipeline);
+    groups.forEach((g, i) => { if (g) pass.setBindGroup(i, g); });
+    pass.setVertexBuffer(0, vertexBuffer);
+    pass.draw(work.length / F);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+
+    frames++;
+    if (now - since > 1000) {
+      document.title = `${(frames * 1000 / (now - since)).toFixed(0)} fps · SupirVast on WebGPU`;
+      frames = 0; since = now;
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  log('drawing');
+}
+
+main().catch(e => log(String(e.stack || e), 'error'));
+</script>
+</body>
+</html>
