@@ -269,6 +269,8 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
       (i8/i16) columns + packed-i8 wire, bool, and a first-class ABI descriptor type.*
 - [ ] The `kernel` IR level (above `core`) + feeder passes (monomorphize, defunctionalize, recursion→loop) and a
       `kernel→core` legalization (tag-encode sum types, match→if/else). `type` gains Struct + fixed Array.
+      A shader language over it, with source spans, generics, checked spaces and uniformity, and a pixel
+      debugger on the CPU: [`docs/language.md`](docs/language.md), design only.
 - [ ] `pontif-spirv` adapter (on the Pontif side, depends on supir-vast) — `IrExpr→kernel` translation, the
       `OnGpu`-style proof/discharger registration, `RecordValue`↔columns marshalling, witness rendering. First
       milestone: a map-shaped `Iterate` over a monomorphic non-recursive Int/struct function, CPU==GPU.
