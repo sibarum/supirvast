@@ -4,6 +4,10 @@ Status: **design, not built.** Drafted 2026-12-17. Nothing here exists yet; what
 end. Its first builtin user is generic numerics: one kernel, compiled as float32, as exact integers, as decimals or as
 rationals.
 
+docs/language.md (2026-12-20) proposes that templates be written as a library in a staged language, not as an
+expansion pass of their own: what this design says templates must do, and how they are tested, stands; its plan's
+steps 1 to 3 become steps 3 and 4 there.
+
 ## The problem
 
 A kernel's arithmetic is fixed when it is written. `core` has `Type.Float(32)` and `Type.Int(32, true)`;
