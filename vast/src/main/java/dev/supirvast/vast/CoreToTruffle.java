@@ -322,6 +322,7 @@ public final class CoreToTruffle {
                     case Statement.InterfaceWrite s -> scan(s.value());
                     case Statement.DeclareVar d -> scan(d.initializer());
                     case Statement.Assign a -> scan(a.value());
+                    case Statement.AssignElement a -> { a.path().forEach(this::scan); scan(a.value()); }
                     case Statement.If f -> { scan(f.condition()); scan(f.thenRegion()); scan(f.elseRegion()); }
                     case Statement.While w -> { scan(w.condition()); scan(w.body()); }
                     case Statement.ReturnVoid ignored -> { }
@@ -344,6 +345,9 @@ public final class CoreToTruffle {
                 case Expr.Convert c -> scan(c.operand());
                 case Expr.VectorConstruct v -> v.components().forEach(this::scan);
                 case Expr.VectorExtract v -> scan(v.vector());
+                case Expr.Composite c -> c.parts().forEach(this::scan);
+                case Expr.Extract x -> scan(x.composite());
+                case Expr.ReadElement r -> r.path().forEach(this::scan);
                 case Expr.Call c -> c.arguments().forEach(this::scan);
                 case Expr.MathCall m -> m.args().forEach(this::scan);
                 case Expr.SampleTexture s -> s.operands().forEach(this::scan);
@@ -397,6 +401,8 @@ public final class CoreToTruffle {
             case Statement.SubgroupVote ignored -> subgroupOutsidePlan(ctx);
             case Statement.DeclareVar d -> new AssignNode(ctx.slots().get(d.variable()), lowerExpr(d.initializer(), ctx));
             case Statement.Assign a -> new AssignNode(ctx.slots().get(a.variable()), lowerExpr(a.value(), ctx));
+            case Statement.AssignElement a -> new AssignElementNode(ctx.slots().get(a.variable()),
+                    a.path().stream().map(p -> lowerExpr(p, ctx)).toArray(ExprNode[]::new), lowerExpr(a.value(), ctx));
             case Statement.If f -> new IfNode(lowerExpr(f.condition(), ctx),
                     lowerRegion(f.thenRegion(), ctx), lowerRegion(f.elseRegion(), ctx));
             case Statement.While w -> new WhileNode(lowerExpr(w.condition(), ctx), lowerRegion(w.body(), ctx));
@@ -445,6 +451,12 @@ public final class CoreToTruffle {
             case Expr.VectorConstruct vc -> new VectorConstructNode(
                     vc.components().stream().map(c -> lowerExpr(c, ctx)).toArray(ExprNode[]::new));
             case Expr.VectorExtract ve -> new VectorExtractNode(lowerExpr(ve.vector(), ctx), ve.index());
+            case Expr.Composite c -> new CompositeNode(
+                    c.parts().stream().map(p -> lowerExpr(p, ctx)).toArray(ExprNode[]::new));
+            case Expr.Extract x -> new ExtractNode(lowerExpr(x.composite(), ctx), x.index());
+            case Expr.Zero z -> new LiteralNode(zero(z.type()));
+            case Expr.ReadElement r -> new ReadElementNode(ctx.slots().get(r.variable()),
+                    r.path().stream().map(p -> lowerExpr(p, ctx)).toArray(ExprNode[]::new));
             case Expr.Bitcast bc -> new BitcastNode(lowerExpr(bc.operand(), ctx),
                     bitcastKind(bc.operand().type(), bc.type()));
             case Expr.Convert cv -> new ConvertNode(lowerExpr(cv.operand(), ctx),
@@ -594,6 +606,7 @@ public final class CoreToTruffle {
                 case Statement.SharedStore ignored -> { }
                 case Statement.Barrier ignored -> { }
                 case Statement.Assign ignored -> { }
+                case Statement.AssignElement ignored -> { }
                 case Statement.ReturnVoid ignored -> { }
                 case Statement.Return ignored -> { }
                 case Statement.StoreResult ignored -> { }
@@ -1610,6 +1623,124 @@ public final class CoreToTruffle {
                 vector[i] = (Integer) values[i];
             }
             return vector;
+        }
+    }
+
+    // Structs and arrays. A value of either is an Object[] of its parts, and is never changed once made: writing a
+    // part of a variable copies the arrays along the path and stores the copy, so a value read earlier, passed to a
+    // call or held by another variable keeps what it had, as a value does on the GPU.
+
+    /** The zero of {@code type}, in the carriers the other nodes use. */
+    private static Object zero(Type type) {
+        return switch (type) {
+            case Type.Int i -> i.width() == 64 ? (Object) 0L : (Object) 0;
+            case Type.Float f -> f.width() == 64 ? (Object) 0.0 : (Object) 0f;
+            case Type.Bool ignored -> false;
+            case Type.Vector v -> switch (v.component()) {
+                case Type.Float f when f.width() == 64 -> new double[v.count()];
+                case Type.Float ignored -> new float[v.count()];
+                case Type.Int i when i.width() <= 32 -> new int[v.count()];
+                default -> throw new UnsupportedOperationException("no CPU zero of " + v);
+            };
+            case Type.Struct s -> s.members().stream().map(m -> zero(m.type())).toArray();
+            case Type.Array a -> {
+                Object[] parts = new Object[a.length()];
+                java.util.Arrays.fill(parts, zero(a.element()));
+                yield parts;
+            }
+            default -> throw new UnsupportedOperationException("no CPU zero of " + type);
+        };
+    }
+
+    /** An array index from its carrier, refused outside {@code length}: on the GPU that read is undefined. */
+    private static int index(Object step, int length) {
+        int i = (Integer) step;
+        if (i < 0 || i >= length) {
+            throw new IndexOutOfBoundsException("index " + Integer.toUnsignedString(i) + " is outside an array of "
+                    + length);
+        }
+        return i;
+    }
+
+    private static final class CompositeNode extends ExprNode {
+        @Children private final ExprNode[] parts;
+
+        CompositeNode(ExprNode[] parts) {
+            this.parts = parts;
+        }
+
+        @Override
+        Object execute(VirtualFrame frame) {
+            Object[] value = new Object[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                value[i] = parts[i].execute(frame);
+            }
+            return value;
+        }
+    }
+
+    private static final class ExtractNode extends ExprNode {
+        @Child private ExprNode composite;
+        private final int index;
+
+        ExtractNode(ExprNode composite, int index) {
+            this.composite = composite;
+            this.index = index;
+        }
+
+        @Override
+        Object execute(VirtualFrame frame) {
+            return ((Object[]) composite.execute(frame))[index];
+        }
+    }
+
+    private static final class ReadElementNode extends ExprNode {
+        private final int slot;
+        @Children private final ExprNode[] path;
+
+        ReadElementNode(int slot, ExprNode[] path) {
+            this.slot = slot;
+            this.path = path;
+        }
+
+        @Override
+        Object execute(VirtualFrame frame) {
+            Object value = frame.getObject(slot);
+            for (ExprNode step : path) {
+                Object[] parts = (Object[]) value;
+                value = parts[index(step.execute(frame), parts.length)];
+            }
+            return value;
+        }
+    }
+
+    private static final class AssignElementNode extends StatementNode {
+        private final int slot;
+        @Children private final ExprNode[] path;
+        @Child private ExprNode value;
+
+        AssignElementNode(int slot, ExprNode[] path, ExprNode value) {
+            this.slot = slot;
+            this.path = path;
+            this.value = value;
+        }
+
+        @Override
+        void execute(VirtualFrame frame) {
+            Object[] steps = new Object[path.length];
+            for (int i = 0; i < path.length; i++) {
+                steps[i] = path[i].execute(frame); // the path first, then the value, as the GPU lowering does
+            }
+            Object stored = value.execute(frame);
+            frame.setObject(slot, with((Object[]) frame.getObject(slot), steps, 0, stored));
+        }
+
+        /** A copy of {@code parts} with the part at {@code steps[at..]} replaced by {@code stored}. */
+        private static Object[] with(Object[] parts, Object[] steps, int at, Object stored) {
+            int i = index(steps[at], parts.length);
+            Object[] copy = parts.clone();
+            copy[i] = at == steps.length - 1 ? stored : with((Object[]) parts[i], steps, at + 1, stored);
+            return copy;
         }
     }
 

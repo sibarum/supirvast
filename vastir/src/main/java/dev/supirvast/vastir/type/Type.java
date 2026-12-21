@@ -33,6 +33,92 @@ public sealed interface Type {
     /** A column-major matrix of {@code columns} columns, each a {@link Vector}. */
     record Matrix(Vector column, int columns) implements Type {}
 
+    /**
+     * A record of named members, in order. The name is for people and tools (it becomes the struct's name in the
+     * SPIR-V module and so in cross-compiled source); two structs are one type when name and members are equal.
+     * Values only, for now: a local, a parameter, a return value, never a buffer's element, which would need an
+     * explicit layout.
+     */
+    record Struct(String name, List<Member> members) implements Type {
+
+        /** One member: a name and a type. */
+        public record Member(String name, Type type) {
+            public Member {
+                java.util.Objects.requireNonNull(name, "name");
+                requireValue(type, "a struct member");
+            }
+        }
+
+        public Struct {
+            java.util.Objects.requireNonNull(name, "name");
+            members = List.copyOf(members);
+            if (members.isEmpty()) {
+                throw new IllegalArgumentException("struct " + name + " has no members");
+            }
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (Member member : members) {
+                if (!seen.add(member.name())) {
+                    throw new IllegalArgumentException("struct " + name + " has two members named " + member.name());
+                }
+            }
+        }
+
+        /** The index of the member named {@code name}. */
+        public int indexOf(String name) {
+            for (int i = 0; i < members.size(); i++) {
+                if (members.get(i).name().equals(name)) {
+                    return i;
+                }
+            }
+            throw new IllegalArgumentException("struct " + this.name + " has no member " + name);
+        }
+    }
+
+    /**
+     * {@code length} values of one {@code element} type, indexed from 0. Fixed at the type: an array's length is part
+     * of what it is, as in SPIR-V's {@code OpTypeArray}. Values only, as {@link Struct}.
+     */
+    record Array(Type element, int length) implements Type {
+        public Array {
+            requireValue(element, "an array element");
+            if (length < 1) {
+                throw new IllegalArgumentException("an array has at least one element, not " + length);
+            }
+        }
+    }
+
+    /** The type of the component at {@code index} of a struct, array or vector. */
+    static Type componentOf(Type composite, int index) {
+        return switch (composite) {
+            case Struct s -> {
+                if (index < 0 || index >= s.members().size()) {
+                    throw new IllegalArgumentException("struct " + s.name() + " has no member " + index);
+                }
+                yield s.members().get(index).type();
+            }
+            case Array a -> {
+                if (index < 0 || index >= a.length()) {
+                    throw new IllegalArgumentException("index " + index + " is outside an array of " + a.length());
+                }
+                yield a.element();
+            }
+            case Vector v -> {
+                if (index < 0 || index >= v.count()) {
+                    throw new IllegalArgumentException("a vector of " + v.count() + " has no component " + index);
+                }
+                yield v.component();
+            }
+            default -> throw new IllegalArgumentException(composite + " has no components");
+        };
+    }
+
+    private static void requireValue(Type type, String what) {
+        java.util.Objects.requireNonNull(type, "type");
+        if (type instanceof Void || type instanceof FunctionType) {
+            throw new IllegalArgumentException(what + " is a value, not " + type);
+        }
+    }
+
     /** A function signature: a return type and ordered parameter types. */
     record FunctionType(Type returnType, List<Type> parameterTypes) implements Type {
         public FunctionType {

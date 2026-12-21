@@ -34,6 +34,7 @@ public final class Subgroups {
                 case Statement.InterfaceWrite s -> uses(s.value());
                 case Statement.DeclareVar d -> uses(d.initializer());
                 case Statement.Assign a -> uses(a.value());
+                case Statement.AssignElement a -> a.path().stream().anyMatch(Subgroups::uses) || uses(a.value());
                 case Statement.Barrier ignored -> false;
                 case Statement.ReturnVoid ignored -> false;
             };
@@ -57,6 +58,9 @@ public final class Subgroups {
             case Expr.Convert c -> uses(c.operand());
             case Expr.VectorConstruct v -> v.components().stream().anyMatch(Subgroups::uses);
             case Expr.VectorExtract v -> uses(v.vector());
+            case Expr.Composite c -> c.parts().stream().anyMatch(Subgroups::uses);
+            case Expr.Extract x -> uses(x.composite());
+            case Expr.ReadElement r -> r.path().stream().anyMatch(Subgroups::uses);
             case Expr.Call c -> c.arguments().stream().anyMatch(Subgroups::uses);
             case Expr.MathCall m -> m.args().stream().anyMatch(Subgroups::uses);
             case Expr.SampleTexture s -> s.operands().stream().anyMatch(Subgroups::uses);

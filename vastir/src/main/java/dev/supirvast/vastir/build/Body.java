@@ -82,6 +82,11 @@ public final class Body {
         add(new Statement.Assign(variable, value));
     }
 
+    /** {@code variable.path = value}: a struct member is a constant index ({@link #i}), an array element any i32. */
+    public void setElement(LocalVar variable, List<Expr> path, Expr value) {
+        add(new Statement.AssignElement(variable, path, value));
+    }
+
     public void store(Buffer buffer, Expr index, Expr value) {
         add(new Statement.BufferStore(buffer, index, value));
     }
@@ -174,6 +179,11 @@ public final class Body {
 
     public static Expr v(LocalVar variable) {
         return new Expr.Read(variable);
+    }
+
+    /** {@code variable.path}, read where it lies: see {@link #setElement}. */
+    public static Expr element(LocalVar variable, Expr... path) {
+        return new Expr.ReadElement(variable, List.of(path));
     }
 
     public static Expr i(int value) {

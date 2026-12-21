@@ -268,7 +268,7 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
       primitive.** Test: `out(i64)=(i64)a(i32)+b(i64)` over heterogeneous columns, CPU==GPU. *Still TODO: narrow
       (i8/i16) columns + packed-i8 wire, bool, and a first-class ABI descriptor type.*
 - [ ] The `kernel` IR level (above `core`) + feeder passes (monomorphize, defunctionalize, recursion→loop) and a
-      `kernel→core` legalization (tag-encode sum types, match→if/else). `type` gains Struct + fixed Array.
+      `kernel→core` legalization (tag-encode sum types, match→if/else). `type` gains Struct + fixed Array (done, below).
       A staged shader language over it (build-time code writes shaders as typed quotes), with source spans,
       checked spaces and uniformity, and a pixel debugger on the CPU: [`docs/language.md`](docs/language.md),
       design only.
@@ -278,6 +278,18 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
       `OpLine` per statement; `CoreToTruffle`: a `SourceSection` per statement node. `SpanTest`, `SpanLoweringTest`,
       `SourceSpanTest` (spirv-val, and spanned == bare on CPU and GPU). *Still TODO: expression spans, provenance,
       instrumentation tags and a registered language for the debugger.*
+- [x] `Struct` and fixed `Array` in `type` and `core` (2026-12-20), the second piece. Types `Type.Struct` (named,
+      named members) and `Type.Array` (element, length ≥ 1), values like any other: locals, parameters, returns
+      (so multi-word returns), `Composite`/`Extract`/`Zero`. A local is written and read a part at a time along a
+      path (`Statement.AssignElement`, `Expr.ReadElement`; `Body.setElement`/`Body.element`): struct steps are
+      constant, array steps any i32. `CoreToSpirv`: `OpTypeStruct` (with `OpName`/`OpMemberName`), `OpTypeArray`,
+      `OpConstantNull`, `OpAccessChain` on the Function variable. `CoreToTruffle`: an `Object[]` per value, copied
+      along the path on write so values never alias; an index past the end is refused (undefined on the GPU).
+      `Uniformity` (a divergent index makes the variable divergent), `Subgroups`, `BranchFusion` (a computed index
+      is not safe to hoist). Tests: `vastir` `StructArrayTest` (validation, uniformity), `vastir-tools`
+      `StructArrayTest` (spirv-val, CPU==GPU incl. copies, fused, struct in and out of calls). *Still TODO: Supir
+      syntax (the printer refuses them by name), structs/arrays in buffers, interfaces and push constants (layout
+      decorations), and in `exact`.*
 - [ ] `pontif-spirv` adapter (on the Pontif side, depends on supir-vast) — `IrExpr→kernel` translation, the
       `OnGpu`-style proof/discharger registration, `RecordValue`↔columns marshalling, witness rendering. First
       milestone: a map-shaped `Iterate` over a monomorphic non-recursive Int/struct function, CPU==GPU.

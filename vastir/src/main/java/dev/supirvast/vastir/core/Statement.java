@@ -2,6 +2,8 @@ package dev.supirvast.vastir.core;
 
 import dev.supirvast.vastir.type.Type;
 
+import java.util.List;
+
 /**
  * A core-level statement. Control flow is structured: {@link If} and {@link While} carry nested {@link Region}s
  * rather than branching to labels, which is exactly what lets the lowering produce SPIR-V's structured
@@ -36,6 +38,22 @@ public sealed interface Statement {
 
     /** Stores a value into an existing local variable. */
     record Assign(LocalVar variable, Expr value) implements Statement {}
+
+    /**
+     * Stores a value into a part of an existing local variable: {@code variable.path = value}, leaving the rest of it
+     * as it was. The path is {@link Expr.ReadElement}'s: struct members by constant index, array elements by any
+     * 32-bit integer.
+     */
+    record AssignElement(LocalVar variable, List<Expr> path, Expr value) implements Statement {
+        public AssignElement {
+            path = List.copyOf(path);
+            Type part = Expr.elementType(variable, path);
+            if (!part.equals(value.type())) {
+                throw new IllegalArgumentException("'" + variable.name() + "' at " + path + " holds " + part
+                        + ", not " + value.type());
+            }
+        }
+    }
 
     /** Structured selection. {@code elseRegion} may be empty for an {@code if} with no {@code else}. */
     record If(Expr condition, Region thenRegion, Region elseRegion) implements Statement {}

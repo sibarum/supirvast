@@ -237,6 +237,110 @@ public sealed interface Expr {
         }
     }
 
+    /**
+     * A struct built from its members' values, in order, or an array from its elements'. Vectors have
+     * {@link VectorConstruct}.
+     */
+    record Composite(Type type, List<Expr> parts) implements Expr {
+        public Composite {
+            parts = List.copyOf(parts);
+            int expected = switch (type) {
+                case Type.Struct s -> s.members().size();
+                case Type.Array a -> a.length();
+                default -> throw new IllegalArgumentException("a composite is a struct or an array, not " + type);
+            };
+            if (parts.size() != expected) {
+                throw new IllegalArgumentException(type + " has " + expected + " parts, not " + parts.size());
+            }
+            for (int i = 0; i < parts.size(); i++) {
+                Type wanted = Type.componentOf(type, i);
+                if (!parts.get(i).type().equals(wanted)) {
+                    throw new IllegalArgumentException("part " + i + " of " + type + " is " + wanted + ", not "
+                            + parts.get(i).type());
+                }
+            }
+        }
+    }
+
+    /**
+     * Part {@code index} of a struct or array value: a member, or the element at an index fixed here. An element at
+     * an index computed at run time is read from a variable, by {@link ReadElement}.
+     */
+    record Extract(Expr composite, int index) implements Expr {
+        public Extract {
+            if (!(composite.type() instanceof Type.Struct || composite.type() instanceof Type.Array)) {
+                throw new IllegalArgumentException("extract takes a part of a struct or an array, not "
+                        + composite.type());
+            }
+            Type.componentOf(composite.type(), index); // in range
+        }
+
+        @Override
+        public Type type() {
+            return Type.componentOf(composite.type(), index);
+        }
+    }
+
+    /** The value of {@code type} whose every number is zero and every bool false: SPIR-V's {@code OpConstantNull}. */
+    record Zero(Type type) implements Expr {
+        public Zero {
+            if (type instanceof Type.Void || type instanceof Type.FunctionType) {
+                throw new IllegalArgumentException("zero is a value, so not of " + type);
+            }
+        }
+    }
+
+    /**
+     * Reads a part of a local variable: {@code variable.path}. Each step of the path goes one level into the value: a
+     * struct's member by a constant 32-bit index ({@link ConstInt}), an array's element by any 32-bit integer. On the
+     * GPU an index outside the array is undefined; the CPU refuses it.
+     */
+    record ReadElement(LocalVar variable, List<Expr> path) implements Expr {
+        public ReadElement {
+            path = List.copyOf(path);
+            elementType(variable, path);
+        }
+
+        @Override
+        public Type type() {
+            return elementType(variable, path);
+        }
+    }
+
+    /**
+     * The type at the end of {@code path} into {@code variable}, checking each step: a struct's member by a constant
+     * index in range, an array's element by a 32-bit integer, never a step into anything else.
+     */
+    static Type elementType(LocalVar variable, List<Expr> path) {
+        if (path.isEmpty()) {
+            throw new IllegalArgumentException("a path into '" + variable.name() + "' has at least one step");
+        }
+        Type at = variable.type();
+        for (Expr step : path) {
+            if (!(step.type() instanceof Type.Int i && i.width() == 32)) {
+                throw new IllegalArgumentException("a step of a path is a 32-bit integer, not " + step.type());
+            }
+            at = switch (at) {
+                case Type.Struct s -> {
+                    if (!(step instanceof ConstInt c)) {
+                        throw new IllegalArgumentException("a member of struct " + s.name()
+                                + " is chosen by a constant, not " + step);
+                    }
+                    yield Type.componentOf(s, (int) c.value());
+                }
+                case Type.Array a -> {
+                    if (step instanceof ConstInt c) {
+                        Type.componentOf(a, (int) c.value()); // a constant index is checked here, once
+                    }
+                    yield a.element();
+                }
+                default -> throw new IllegalArgumentException("a path into '" + variable.name()
+                        + "' goes into structs and arrays, not into " + at);
+            };
+        }
+        return at;
+    }
+
     /** Reads the {@code index}-th parameter of the enclosing function (carries its own type for context). */
     record Param(int index, Type type) implements Expr {
     }

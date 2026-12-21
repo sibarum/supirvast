@@ -74,6 +74,13 @@ TODO.md plans `kernel` above `core`, with feeder passes and a legalization to `c
 and needs of it:
 
 - **`Struct` and fixed `Array`** in `type`, already planned. They also give multi-word returns.
+
+  **Built (2026-12-20): in `type` and `core`.** Struct and array values are made whole (`Composite`, `Zero`), taken
+  apart (`Extract`), passed and returned like any value, and a local is read or written a part at a time along a path
+  (`ReadElement`, `AssignElement`) whose array steps may be computed. Both lowerings, with value semantics on the CPU
+  (a write copies; nothing aliases) and an index past the end refused there. Not yet: Supir syntax, and structs in
+  buffers, stage interfaces and push constants, which need layout decorations.
+
 - **Source spans on every node, with provenance.** A node written by expansion has a chain: the quoted line it came
   from, the macro that holds that line, and each call site that expanded it, outermost last. The chain goes through
   `kernel` into `core`, is kept by every pass that rewrites a node, and is emitted on the GPU as SPIR-V debug lines
@@ -281,7 +288,8 @@ In order of dependency. Each step lands on its own and is useful without the one
 
 1. **`kernel` with spans.** `Struct`, fixed `Array`, spans and provenance from `kernel` to `core`, SPIR-V debug lines
    and Truffle source sections. Java builders over it. First user: `PbrShader` built through `kernel` instead of `Body`.
-   *Begun:* statement spans in `core`, through both lowerings (part 1).
+   *Begun:* statement spans in `core`, and `Struct` and fixed `Array` in `type` and `core`, through both lowerings
+   (part 1).
 2. **The shader language, unstaged.** A parser for shader code alone: functions, structs, stages, tests. First
    acceptance test: `PbrShader` ported into the language, shorter than the original and equal to it under the harness.
 3. **Staging.** The build-time interpreter on Truffle, `comptime` parameters, typed quotes and splices, hygiene, fuel.

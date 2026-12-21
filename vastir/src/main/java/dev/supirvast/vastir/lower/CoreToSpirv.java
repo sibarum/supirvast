@@ -147,6 +147,7 @@ public final class CoreToSpirv {
 
         TypeTable types = new TypeTable(b);
         ConstantTable constants = new ConstantTable(b, types);
+        types.lengths(constants);
         if (output != null) {
             output.declare(b, types, constants);
         }
@@ -526,6 +527,10 @@ public final class CoreToSpirv {
                 case Statement.InterfaceWrite s -> collectBuffers(s.value(), out);
                 case Statement.DeclareVar d -> collectBuffers(d.initializer(), out);
                 case Statement.Assign a -> collectBuffers(a.value(), out);
+                case Statement.AssignElement a -> {
+                    a.path().forEach(p -> collectBuffers(p, out));
+                    collectBuffers(a.value(), out);
+                }
                 case Statement.If f -> {
                     collectBuffers(f.condition(), out);
                     collectBuffers(f.thenRegion(), out);
@@ -553,6 +558,10 @@ public final class CoreToSpirv {
             }
             case Expr.VectorConstruct vc -> vc.components().forEach(c -> collectBuffers(c, out));
             case Expr.VectorExtract ve -> collectBuffers(ve.vector(), out);
+            case Expr.Composite c -> c.parts().forEach(p -> collectBuffers(p, out));
+            case Expr.Extract x -> collectBuffers(x.composite(), out);
+            case Expr.ReadElement r -> r.path().forEach(p -> collectBuffers(p, out));
+            case Expr.Zero ignored -> { }
             case Expr.Bitcast bc -> collectBuffers(bc.operand(), out);
             case Expr.Convert cv -> collectBuffers(cv.operand(), out);
             case Expr.Unary u -> collectBuffers(u.operand(), out);
@@ -652,6 +661,10 @@ public final class CoreToSpirv {
                 case Statement.InterfaceWrite s -> scanKernel(s.value(), scan);
                 case Statement.DeclareVar d -> scanKernel(d.initializer(), scan);
                 case Statement.Assign a -> scanKernel(a.value(), scan);
+                case Statement.AssignElement a -> {
+                    a.path().forEach(p -> scanKernel(p, scan));
+                    scanKernel(a.value(), scan);
+                }
                 case Statement.If f -> { scanKernel(f.condition(), scan); scanKernel(f.thenRegion(), scan); scanKernel(f.elseRegion(), scan); }
                 case Statement.While w -> { scanKernel(w.condition(), scan); scanKernel(w.body(), scan); }
                 case Statement.ReturnVoid ignored -> { }
@@ -678,6 +691,10 @@ public final class CoreToSpirv {
             case Expr.Binary b -> { scanKernel(b.lhs(), scan); scanKernel(b.rhs(), scan); }
             case Expr.VectorConstruct vc -> vc.components().forEach(c -> scanKernel(c, scan));
             case Expr.VectorExtract ve -> scanKernel(ve.vector(), scan);
+            case Expr.Composite c -> c.parts().forEach(p -> scanKernel(p, scan));
+            case Expr.Extract x -> scanKernel(x.composite(), scan);
+            case Expr.ReadElement r -> r.path().forEach(p -> scanKernel(p, scan));
+            case Expr.Zero ignored -> { }
             case Expr.Bitcast bc -> scanKernel(bc.operand(), scan);
             case Expr.Convert cv -> scanKernel(cv.operand(), scan);
             case Expr.Unary u -> scanKernel(u.operand(), scan);
@@ -812,6 +829,10 @@ public final class CoreToSpirv {
                 case Statement.StoreResult s -> scanInterface(s.value(), scan);
                 case Statement.DeclareVar d -> scanInterface(d.initializer(), scan);
                 case Statement.Assign a -> scanInterface(a.value(), scan);
+                case Statement.AssignElement a -> {
+                    a.path().forEach(p -> scanInterface(p, scan));
+                    scanInterface(a.value(), scan);
+                }
                 case Statement.If f -> {
                     scanInterface(f.condition(), scan);
                     scanInterface(f.thenRegion(), scan);
@@ -847,6 +868,10 @@ public final class CoreToSpirv {
             }
             case Expr.VectorConstruct vc -> vc.components().forEach(c -> scanInterface(c, scan));
             case Expr.VectorExtract ve -> scanInterface(ve.vector(), scan);
+            case Expr.Composite c -> c.parts().forEach(p -> scanInterface(p, scan));
+            case Expr.Extract x -> scanInterface(x.composite(), scan);
+            case Expr.ReadElement r -> r.path().forEach(p -> scanInterface(p, scan));
+            case Expr.Zero ignored -> { }
             case Expr.Bitcast bc -> scanInterface(bc.operand(), scan);
             case Expr.Convert cv -> scanInterface(cv.operand(), scan);
             case Expr.Unary u -> scanInterface(u.operand(), scan);
@@ -947,6 +972,10 @@ public final class CoreToSpirv {
                     prepareExpr(d.initializer(), types, constants);
                 }
                 case Statement.Assign a -> prepareExpr(a.value(), types, constants);
+                case Statement.AssignElement a -> {
+                    preparePath(a.variable(), a.path(), types, constants);
+                    prepareExpr(a.value(), types, constants);
+                }
                 case Statement.If f -> {
                     prepareExpr(f.condition(), types, constants);
                     prepareRegion(f.thenRegion(), types, constants);
@@ -1025,6 +1054,19 @@ public final class CoreToSpirv {
                 types.idOf(ve.type());
                 prepareExpr(ve.vector(), types, constants);
             }
+            case Expr.Composite c -> {
+                types.idOf(c.type());
+                c.parts().forEach(p -> prepareExpr(p, types, constants));
+            }
+            case Expr.Extract x -> {
+                types.idOf(x.type());
+                prepareExpr(x.composite(), types, constants);
+            }
+            case Expr.Zero z -> constants.nullConst(z.type());
+            case Expr.ReadElement r -> {
+                types.idOf(r.type());
+                preparePath(r.variable(), r.path(), types, constants);
+            }
             case Expr.Bitcast bc -> {
                 types.idOf(bc.type());
                 prepareExpr(bc.operand(), types, constants);
@@ -1069,6 +1111,12 @@ public final class CoreToSpirv {
         }
     }
 
+    /** The pointer type an access chain along {@code path} ends at, and the path's indices. */
+    private void preparePath(LocalVar variable, List<Expr> path, TypeTable types, ConstantTable constants) {
+        types.pointerType(StorageClass.Function.value(), Expr.elementType(variable, path));
+        path.forEach(step -> prepareExpr(step, types, constants));
+    }
+
     private static int executionModel(ShaderStage stage) {
         return switch (stage) {
             case COMPUTE -> ExecutionModel.GLCompute.value();
@@ -1089,6 +1137,7 @@ public final class CoreToSpirv {
         final List<Instruction> entryPoints = new ArrayList<>();
         final List<Instruction> executionModes = new ArrayList<>();
         final List<Instruction> debug = new ArrayList<>(); // OpString and OpSource for the files spans name
+        final List<Instruction> names = new ArrayList<>(); // OpName and OpMemberName, after every OpString
         final List<Instruction> annotations = new ArrayList<>();
         final List<Instruction> globals = new ArrayList<>(); // types, constants, global variables
         final List<Instruction> functions = new ArrayList<>();
@@ -1169,7 +1218,7 @@ public final class CoreToSpirv {
         SpirvModule finish() {
             // OpExtInstImport must follow capabilities/extensions and precede OpMemoryModel (SPIR-V layout).
             List<List<Instruction>> ordered = List.of(capabilities, extensions, extInstImports, memoryModel, entryPoints,
-                    executionModes, debug, annotations, globals, functions);
+                    executionModes, debug, names, annotations, globals, functions);
             for (List<Instruction> section : ordered) {
                 section.forEach(module::add);
             }
@@ -1928,6 +1977,11 @@ public final class CoreToSpirv {
                 }
                 case Statement.DeclareVar d -> store(d.variable(), lowerExpr(d.initializer()));
                 case Statement.Assign a -> store(a.variable(), lowerExpr(a.value()));
+                case Statement.AssignElement a -> {
+                    int pointer = accessChain(a.variable(), a.path());
+                    int value = lowerExpr(a.value());
+                    b.emit(b.functions, Op.OpStore).id(pointer).id(value);
+                }
                 case Statement.If f -> lowerIf(f);
                 case Statement.While w -> lowerWhile(w);
             }
@@ -1935,6 +1989,19 @@ public final class CoreToSpirv {
 
         private void store(LocalVar variable, int valueId) {
             b.emit(b.functions, Op.OpStore).id(variablePointers.get(variable)).id(valueId);
+        }
+
+        /** A pointer to {@code variable.path}: struct members by constant index, array elements by any index. */
+        private int accessChain(LocalVar variable, List<Expr> path) {
+            int[] indices = path.stream().mapToInt(this::lowerExpr).toArray();
+            int pointerType = types.pointerType(StorageClass.Function.value(), Expr.elementType(variable, path));
+            int result = b.allocateId();
+            Instruction chain = b.emit(b.functions, Op.OpAccessChain)
+                    .id(pointerType).id(result).id(variablePointers.get(variable));
+            for (int index : indices) {
+                chain.id(index);
+            }
+            return result;
         }
 
         private int deviceScope() {
@@ -2160,6 +2227,32 @@ public final class CoreToSpirv {
                     int result = b.allocateId();
                     b.emit(b.functions, Op.OpCompositeExtract)
                             .id(resultType).id(result).id(composite).literal(ve.index());
+                    yield result;
+                }
+                case Expr.Composite c -> {
+                    int resultType = types.idOf(c.type());
+                    int[] partIds = c.parts().stream().mapToInt(this::lowerExpr).toArray();
+                    int result = b.allocateId();
+                    Instruction instruction = b.emit(b.functions, Op.OpCompositeConstruct).id(resultType).id(result);
+                    for (int partId : partIds) {
+                        instruction.id(partId);
+                    }
+                    yield result;
+                }
+                case Expr.Extract x -> {
+                    int composite = lowerExpr(x.composite());
+                    int resultType = types.idOf(x.type());
+                    int result = b.allocateId();
+                    b.emit(b.functions, Op.OpCompositeExtract)
+                            .id(resultType).id(result).id(composite).literal(x.index());
+                    yield result;
+                }
+                case Expr.Zero z -> constants.nullConst(z.type());
+                case Expr.ReadElement r -> {
+                    int pointer = accessChain(r.variable(), r.path());
+                    int resultType = types.idOf(r.type());
+                    int result = b.allocateId();
+                    b.emit(b.functions, Op.OpLoad).id(resultType).id(result).id(pointer);
                     yield result;
                 }
                 case Expr.Bitcast bc -> {
@@ -2530,6 +2623,7 @@ public final class CoreToSpirv {
                     case Statement.SharedStore ignored -> { }
                     case Statement.Barrier ignored -> { }
                     case Statement.Assign ignored -> { }
+                    case Statement.AssignElement ignored -> { }
                     case Statement.ReturnVoid ignored -> { }
                     case Statement.Return ignored -> { }
                     case Statement.StoreResult ignored -> { }
@@ -2571,8 +2665,15 @@ public final class CoreToSpirv {
 
         private record PointerKey(int storageClass, Type pointee) {}
 
+        private ConstantTable lengths;
+
         TypeTable(Builder b) {
             this.b = b;
+        }
+
+        /** Where an array type's length, a constant, comes from: set once both tables exist. */
+        void lengths(ConstantTable constants) {
+            this.lengths = constants;
         }
 
         /** Whether an 8-bit integer type was declared — drives the {@code Int8} capability. */
@@ -2628,6 +2729,24 @@ public final class CoreToSpirv {
                 case Type.Matrix t -> {
                     int columnId = idOf(t.column());
                     yield emit(Op.OpTypeMatrix, i -> i.id(columnId).literal(t.columns()));
+                }
+                case Type.Struct t -> {
+                    int[] memberIds = t.members().stream().mapToInt(m -> idOf(m.type())).toArray();
+                    int structId = emit(Op.OpTypeStruct, i -> {
+                        for (int memberId : memberIds) {
+                            i.id(memberId);
+                        }
+                    });
+                    b.emit(b.names, Op.OpName).id(structId).string(t.name());
+                    for (int m = 0; m < t.members().size(); m++) {
+                        b.emit(b.names, Op.OpMemberName).id(structId).literal(m).string(t.members().get(m).name());
+                    }
+                    yield structId;
+                }
+                case Type.Array t -> {
+                    int elementId = idOf(t.element());
+                    int lengthId = lengths.intConst(Type.uint32(), t.length());
+                    yield emit(Op.OpTypeArray, i -> i.id(elementId).id(lengthId));
                 }
                 case Type.FunctionType t -> {
                     int returnId = idOf(t.returnType());
@@ -2728,6 +2847,16 @@ public final class CoreToSpirv {
                 int typeId = types.idOf(type);
                 int id = b.allocateId();
                 b.emit(b.globals, Op.OpConstant).id(typeId).id(id).literal(bits);
+                return id;
+            });
+        }
+
+        /** {@code OpConstantNull} of {@code type}: every number zero, every bool false. */
+        int nullConst(Type type) {
+            int typeId = types.idOf(type); // first: an array's type declares its length, a constant, in this table
+            return ids.computeIfAbsent(new Key("null", type, 0), k -> {
+                int id = b.allocateId();
+                b.emit(b.globals, Op.OpConstantNull).id(typeId).id(id);
                 return id;
             });
         }

@@ -227,6 +227,7 @@ final class Printer {
             case Statement.InterfaceWrite iw -> line(iw.variable().name() + " = " + renderRhs(iw.value()));
             case Statement.DeclareVar dv -> line(declareName(dv.variable()) + " = " + renderRhs(dv.initializer()));
             case Statement.Assign a -> line(localName(a.variable()) + " = " + renderRhs(a.value()));
+            case Statement.AssignElement a -> throw noSupirForm(a);
             case Statement.If branch -> printIf(branch);
             case Statement.While loop -> printWhile(loop);
         }
@@ -428,6 +429,8 @@ final class Printer {
             case Type.Float f -> "f" + f.width();
             case Type.Vector v -> vectorTypeText(v);
             case Type.Matrix m -> matrixTypeText(m);
+            case Type.Struct s -> throw noSupirForm(s);
+            case Type.Array a -> throw noSupirForm(a);
             case Type.FunctionType ignored -> throw new IllegalStateException("function type has no surface form");
         };
     }
@@ -635,6 +638,7 @@ final class Printer {
             }
             case Statement.DeclareVar dv -> collectExpr(dv.initializer(), res);
             case Statement.Assign a -> collectExpr(a.value(), res);
+            case Statement.AssignElement a -> throw noSupirForm(a);
             case Statement.If branch -> {
                 collectExpr(branch.condition(), res);
                 collectRegion(branch.thenRegion(), res);
@@ -678,6 +682,10 @@ final class Printer {
             case Expr.Bitcast c -> collectExpr(c.operand(), res);
             case Expr.VectorConstruct vc -> vc.components().forEach(c -> collectExpr(c, res));
             case Expr.VectorExtract ve -> collectExpr(ve.vector(), res);
+            case Expr.Composite c -> throw noSupirForm(c);
+            case Expr.Extract x -> throw noSupirForm(x);
+            case Expr.Zero z -> throw noSupirForm(z);
+            case Expr.ReadElement r -> throw noSupirForm(r);
             case Expr.MatrixTimesVector m -> {
                 collectExpr(m.matrix(), res);
                 collectExpr(m.vector(), res);
@@ -686,5 +694,10 @@ final class Printer {
             case Expr.MathCall mc -> mc.args().forEach(a -> collectExpr(a, res));
             default -> { /* leaf atoms reference no resources */ }
         }
+    }
+
+    /** Structs and arrays are in {@code core} but not yet in Supir's text: said by name, never printed wrong. */
+    private static UnsupportedOperationException noSupirForm(Object node) {
+        return new UnsupportedOperationException("structs and arrays have no Supir form yet: " + node);
     }
 }

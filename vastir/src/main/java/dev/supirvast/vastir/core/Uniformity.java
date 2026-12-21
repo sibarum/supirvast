@@ -81,6 +81,10 @@ public final class Uniformity {
             case Expr.Convert c -> uniform(c.operand());
             case Expr.VectorConstruct v -> v.components().stream().allMatch(this::uniform);
             case Expr.VectorExtract v -> uniform(v.vector());
+            case Expr.Composite c -> c.parts().stream().allMatch(this::uniform);
+            case Expr.Extract e -> uniform(e.composite());
+            case Expr.Zero ignored -> true;
+            case Expr.ReadElement r -> uniform(r.variable()) && r.path().stream().allMatch(this::uniform);
             case Expr.MathCall m -> m.args().stream().allMatch(this::uniform);
             case Expr.MatrixTimesVector m -> uniform(m.matrix()) && uniform(m.vector());
             // Per invocation by definition, or read from memory another invocation may have written.
@@ -154,6 +158,9 @@ public final class Uniformity {
                     case Statement.SubgroupVote s -> markNonUniform(s.result());
                     case Statement.DeclareVar d -> assign(d.variable(), d.initializer(), uniformHere);
                     case Statement.Assign a -> assign(a.variable(), a.value(), uniformHere);
+                    // A part written by an index that differs between invocations differs in the whole.
+                    case Statement.AssignElement a -> assign(a.variable(), a.value(),
+                            uniformHere && a.path().stream().allMatch(Uniformity.this::uniform));
                     case Statement.AtomicUpdate s -> markNonUniform(s.previous());
                     case Statement.AtomicCompareExchange s -> markNonUniform(s.previous());
                     case Statement.SharedAtomicUpdate s -> markNonUniform(s.previous());

@@ -519,6 +519,9 @@ public final class BranchFusion {
                 case Expr.SampleTexture ignored -> false;
                 case Expr.Call ignored -> false;
                 case Expr.Read r -> known.contains(r.variable());
+                // An index computed at run time may be in range only on the side that read it.
+                case Expr.ReadElement r -> known.contains(r.variable())
+                        && r.path().stream().allMatch(step -> step instanceof Expr.ConstInt);
                 case Expr.Binary b when (b.op() == BinaryOp.DIV || b.op() == BinaryOp.MOD) && isInteger(b.type()) ->
                         false;
                 default -> children(e).stream().allMatch(this::safeAnywhere);
@@ -548,6 +551,9 @@ public final class BranchFusion {
             case Expr.Select ignored -> 1;
             case Expr.VectorConstruct ignored -> 1;
             case Expr.VectorExtract ignored -> 1;
+            case Expr.Composite ignored -> 1;
+            case Expr.Extract ignored -> 1;
+            case Expr.ReadElement ignored -> 1;
             default -> 0;   // constants, variables, indices, inputs: already in a register
         };
     }
@@ -577,6 +583,10 @@ public final class BranchFusion {
             case Expr.MatrixTimesVector m -> List.of(m.matrix(), m.vector());
             case Expr.SampleTexture s -> s.operands();
             case Expr.MathCall m -> m.args();
+            case Expr.Composite c -> c.parts();
+            case Expr.Extract x -> List.of(x.composite());
+            case Expr.ReadElement r -> r.path();
+            case Expr.Zero ignored -> List.of();
             case Expr.ConstInt ignored -> List.of();
             case Expr.ConstFloat ignored -> List.of();
             case Expr.ConstBool ignored -> List.of();
@@ -610,6 +620,9 @@ public final class BranchFusion {
             case Expr.SampleTexture s -> new Expr.SampleTexture(s.texture(), f.apply(s.uv()),
                     s.lod() == null ? null : f.apply(s.lod()));
             case Expr.MathCall m -> new Expr.MathCall(m.fn(), m.type(), m.args().stream().map(f).toList());
+            case Expr.Composite c -> new Expr.Composite(c.type(), c.parts().stream().map(f).toList());
+            case Expr.Extract x -> new Expr.Extract(f.apply(x.composite()), x.index());
+            case Expr.ReadElement r -> new Expr.ReadElement(r.variable(), r.path().stream().map(f).toList());
             default -> e;   // no operands
         };
     }
@@ -621,6 +634,10 @@ public final class BranchFusion {
         if (e instanceof Expr.Read r) {
             LocalVar to = renamed.get(r.variable());
             return to == null ? e : new Expr.Read(to);
+        }
+        if (e instanceof Expr.ReadElement r) {
+            return new Expr.ReadElement(rename(r.variable(), renamed),
+                    r.path().stream().map(step -> rename(step, renamed)).toList());
         }
         return mapChildren(e, child -> rename(child, renamed));
     }
@@ -692,6 +709,8 @@ public final class BranchFusion {
             case Statement.InterfaceWrite w -> new Statement.InterfaceWrite(w.variable(), rename(w.value(), m));
             case Statement.DeclareVar d -> new Statement.DeclareVar(rename(d.variable(), m), rename(d.initializer(), m));
             case Statement.Assign a -> new Statement.Assign(rename(a.variable(), m), rename(a.value(), m));
+            case Statement.AssignElement a -> new Statement.AssignElement(rename(a.variable(), m),
+                    a.path().stream().map(step -> rename(step, m)).toList(), rename(a.value(), m));
             case Statement.If f -> new Statement.If(rename(f.condition(), m), rename(f.thenRegion(), m),
                     rename(f.elseRegion(), m));
             case Statement.While w -> new Statement.While(rename(w.condition(), m), rename(w.body(), m));
@@ -725,6 +744,11 @@ public final class BranchFusion {
                 case Statement.InterfaceWrite w -> count(w.value(), counts);
                 case Statement.DeclareVar d -> { name(d.variable(), counts); count(d.initializer(), counts); }
                 case Statement.Assign a -> { name(a.variable(), counts); count(a.value(), counts); }
+                case Statement.AssignElement a -> {
+                    name(a.variable(), counts);
+                    a.path().forEach(step -> count(step, counts));
+                    count(a.value(), counts);
+                }
                 case Statement.If f -> {
                     count(f.condition(), counts);
                     countReferences(f.thenRegion(), counts);
@@ -771,6 +795,9 @@ public final class BranchFusion {
             return;
         }
         if (e instanceof Expr.Read r) {
+            name(r.variable(), counts);
+        }
+        if (e instanceof Expr.ReadElement r) {
             name(r.variable(), counts);
         }
         for (Expr child : children(e)) {
