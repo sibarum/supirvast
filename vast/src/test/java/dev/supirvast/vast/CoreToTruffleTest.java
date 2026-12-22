@@ -5,6 +5,7 @@ import com.oracle.truffle.api.RootCallTarget;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.source.SourceSection;
 import dev.supirvast.vastir.core.BinaryOp;
+import dev.supirvast.vastir.core.Buffer;
 import dev.supirvast.vastir.core.Expr;
 import dev.supirvast.vastir.core.Function;
 import dev.supirvast.vastir.core.LocalVar;
@@ -18,7 +19,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Executes core functions on the CPU via the generated Truffle AST and checks the computed results. */
 class CoreToTruffleTest {
@@ -113,6 +116,46 @@ class CoreToTruffleTest {
         Function compute = new Function("compute", new Type.FunctionType(I32, List.of()),
                 Region.of(new Statement.Return(new Expr.Call(add, List.of(i(20), i(25))))));
         assertEquals(45, new CoreToTruffle().lowerModule(List.of(add, compute), compute).call());
+    }
+
+    /** A kernel's functions reach its buffers however deep the call, whatever their own parameters are. */
+    @Test
+    void functionsAKernelCallsReadAndWriteItsBuffers() {
+        Buffer in = new Buffer("in", 0);
+        Buffer out = new Buffer("out", 1);
+        // int at(int k) { return in[k]; }
+        Expr k = new Expr.Param(0, I32);
+        Function at = new Function("at", new Type.FunctionType(I32, List.of(I32)),
+                Region.of(new Statement.Return(new Expr.BufferLoad(in, k))));
+        // int put(int k, int scale, int plus) { out[k] = at(k) * scale + plus; return at(k); }
+        Function put = new Function("put", new Type.FunctionType(I32, List.of(I32, I32, I32)), Region.of(
+                new Statement.BufferStore(out, k, new Expr.Binary(BinaryOp.ADD,
+                        new Expr.Binary(BinaryOp.MUL, new Expr.Call(at, List.of(k)), new Expr.Param(1, I32)),
+                        new Expr.Param(2, I32))),
+                new Statement.Return(new Expr.Call(at, List.of(k)))));
+        // void main() { out[gid + 3] = put(gid, 10, 7); }
+        Expr gid = new Expr.InvocationId();
+        Function main = new Function("main", new Type.FunctionType(Type.VOID, List.of()), Region.of(
+                new Statement.BufferStore(out, new Expr.Binary(BinaryOp.ADD, gid, i(3)),
+                        new Expr.Call(put, List.of(gid, i(10), i(7)))),
+                new Statement.ReturnVoid()));
+
+        CallTarget kernel = new CoreToTruffle().lowerKernel(main, List.of(put, at), List.of(in, out));
+        int[][] buffers = {{4, 5, 6}, new int[6]};
+        for (int n = 0; n < 3; n++) {
+            kernel.call(n, buffers);
+        }
+        assertArrayEquals(new int[]{47, 57, 67, 4, 5, 6}, buffers[1]);
+    }
+
+    /** Frame argument 0 is a called function's first parameter, not the invocation: refused, not misread. */
+    @Test
+    void aCalledFunctionDoesNotSeeTheInvocationId() {
+        Function own = returning("own", new Expr.InvocationId());
+        Function main = new Function("main", new Type.FunctionType(Type.VOID, List.of()),
+                Region.of(new Statement.ReturnVoid()));
+        assertThrows(UnsupportedOperationException.class,
+                () -> new CoreToTruffle().lowerKernel(main, List.of(own), List.of(new Buffer("b", 0))));
     }
 
     @Test

@@ -60,6 +60,8 @@ public final class CoreToTruffle {
 
     /** What an invocation's frame arguments carry, and so which expressions this lowering can support. */
     private enum Args {
+        /** A function a kernel calls: its parameters, then the kernel's buffers. */
+        CALLED,
         /** {@code [invocation, buffers]}, or a plain function's parameters. */
         PLAIN,
         /** Plus the dispatch's invocation count. */
@@ -70,14 +72,15 @@ public final class CoreToTruffle {
 
     /**
      * Lowering context: local-variable frame slots, buffer slots (kernels), callee targets (calls), shared-array
-     * slots (kernels run by workgroup), what the frame arguments carry, and the subgroup size (kernels run by
-     * workgroup; 0 otherwise).
+     * slots (kernels run by workgroup), what the frame arguments carry, the subgroup size (kernels run by
+     * workgroup; 0 otherwise), and which frame argument holds the buffers.
      */
     private record Ctx(Map<LocalVar, Integer> slots, Map<Integer, Integer> bufferSlots,
-            Map<Function, CallTarget> targets, Map<SharedArray, Integer> sharedSlots, Args args, int subgroupSize) {
+            Map<Function, CallTarget> targets, Map<SharedArray, Integer> sharedSlots, Args args, int subgroupSize,
+            int buffersAt) {
 
         Ctx(Map<LocalVar, Integer> slots, Map<Integer, Integer> bufferSlots, Map<Function, CallTarget> targets) {
-            this(slots, bufferSlots, targets, Map.of(), Args.PLAIN, 0);
+            this(slots, bufferSlots, targets, Map.of(), Args.PLAIN, 0, ARG_BUFFERS);
         }
 
         void require(Args needed, String what) {
@@ -151,6 +154,26 @@ public final class CoreToTruffle {
     }
 
     /**
+     * As {@link #lowerKernel(Function, List)}, for a kernel that calls {@code functions}, which may call each other
+     * and may read and write the kernel's buffers, as a SPIR-V module's functions do. Declaration order is irrelevant.
+     *
+     * <p>A called function has its parameters and the buffers, and nothing else of the invocation: one that reads
+     * {@link Expr.InvocationId} is refused, and takes it as a parameter instead.
+     */
+    public CallTarget lowerKernel(Function function, List<Function> functions, List<Buffer> buffers) {
+        Map<Integer, Integer> bufferSlots = bufferSlots(buffers);
+        Map<Function, CallTarget> targets = new IdentityHashMap<>();
+        for (Function called : functions) {
+            FrameDescriptor.Builder frame = FrameDescriptor.newBuilder();
+            Map<LocalVar, Integer> slots = frameSlots(called, frame);
+            Ctx ctx = new Ctx(slots, bufferSlots, targets, Map.of(), Args.CALLED, 0,
+                    called.signature().parameterTypes().size());
+            targets.put(called, new ShaderRootNode(frame.build(), lowerRegion(called.body(), ctx)).getCallTarget());
+        }
+        return buildTarget(function, bufferSlots, targets);
+    }
+
+    /**
      * Lowers a data-parallel kernel for {@linkplain CpuKernel#dispatch whole dispatches}, in workgroups of
      * {@code workgroupSize} — the size only matters to a kernel that uses workgroup memory, workgroup indices
      * or barriers, and is otherwise how the GPU happens to schedule it. Unlike {@link #lowerKernel} this
@@ -202,7 +225,8 @@ public final class CoreToTruffle {
         Map<LocalVar, Integer> slots = frameSlots(function, frame);
         FrameDescriptor descriptor = frame.build();
         if (!usage.grouped()) {
-            Ctx ctx = new Ctx(slots, bufferSlots(buffers), Map.of(), Map.of(), Args.COUNTED, subgroupSize);
+            Ctx ctx = new Ctx(slots, bufferSlots(buffers), Map.of(), Map.of(), Args.COUNTED, subgroupSize,
+                    ARG_BUFFERS);
             CallTarget target = new ShaderRootNode(descriptor, lowerRegion(function.body(), ctx)).getCallTarget();
             return new CpuKernel(target, false, false, workgroupSize);
         }
@@ -210,7 +234,8 @@ public final class CoreToTruffle {
         for (SharedArray array : usage.arrays) {
             sharedSlots.put(array, sharedSlots.size());
         }
-        Ctx ctx = new Ctx(slots, bufferSlots(buffers), Map.of(), sharedSlots, Args.GROUPED, subgroupSize);
+        Ctx ctx = new Ctx(slots, bufferSlots(buffers), Map.of(), sharedSlots, Args.GROUPED, subgroupSize,
+                ARG_BUFFERS);
         GroupNode[] plan = lowerGroupRegion(function.body(), ctx);
         CallTarget target = new WorkgroupRootNode(descriptor, plan, usage.arrays.toArray(SharedArray[]::new),
                 workgroupSize).getCallTarget();
@@ -375,13 +400,15 @@ public final class CoreToTruffle {
                     "graphics built-in outputs are GPU-only; the CPU backend runs compute kernels");
             case Statement.InterfaceWrite ignored -> throw new UnsupportedOperationException(
                     "stage interface outputs are GPU-only; the CPU backend runs compute kernels");
-            case Statement.BufferStore s -> new BufferStoreNode(ctx.bufferSlots().get(s.buffer().binding()),
+            case Statement.BufferStore s -> new BufferStoreNode(ctx.buffersAt(),
+                    ctx.bufferSlots().get(s.buffer().binding()),
                     s.buffer().element(), lowerExpr(s.index(), ctx), lowerExpr(s.value(), ctx));
-            case Statement.AtomicUpdate s -> new AtomicUpdateNode(ctx.bufferSlots().get(s.buffer().binding()),
+            case Statement.AtomicUpdate s -> new AtomicUpdateNode(ctx.buffersAt(),
+                    ctx.bufferSlots().get(s.buffer().binding()),
                     s.buffer().element(), s.op(), s.previous() == null ? -1 : ctx.slots().get(s.previous()),
                     lowerExpr(s.index(), ctx), lowerExpr(s.value(), ctx));
             case Statement.AtomicCompareExchange s -> new AtomicCompareExchangeNode(
-                    ctx.bufferSlots().get(s.buffer().binding()), ctx.slots().get(s.previous()),
+                    ctx.buffersAt(), ctx.bufferSlots().get(s.buffer().binding()), ctx.slots().get(s.previous()),
                     lowerExpr(s.index(), ctx), lowerExpr(s.expected(), ctx), lowerExpr(s.desired(), ctx));
             case Statement.SharedStore s -> new SharedStoreNode(sharedSlot(s.array(), ctx),
                     lowerExpr(s.index(), ctx), lowerExpr(s.value(), ctx));
@@ -418,7 +445,13 @@ public final class CoreToTruffle {
                     c.type().width() == 64 ? (Object) c.value() : (Object) (float) c.value());
             case Expr.ConstBool c -> new LiteralNode(c.value());
             case Expr.Read r -> new ReadNode(ctx.slots().get(r.variable()));
-            case Expr.InvocationId ignored -> new ArgumentNode(ARG_INVOCATION);
+            case Expr.InvocationId ignored -> {
+                if (ctx.args() == Args.CALLED) {
+                    throw new UnsupportedOperationException("the invocation id inside a called function has no CPU "
+                            + "backend: pass it as a parameter");
+                }
+                yield new ArgumentNode(ARG_INVOCATION);
+            }
             case Expr.InvocationCount ignored -> {
                 ctx.require(Args.COUNTED, "the invocation count");
                 yield new ArgumentNode(ARG_COUNT);
@@ -440,7 +473,8 @@ public final class CoreToTruffle {
                 yield new LiteralNode(ctx.subgroupSize());
             }
             case Expr.SharedLoad l -> new SharedLoadNode(sharedSlot(l.array(), ctx), lowerExpr(l.index(), ctx));
-            case Expr.BufferLoad l -> new BufferLoadNode(ctx.bufferSlots().get(l.buffer().binding()),
+            case Expr.BufferLoad l -> new BufferLoadNode(ctx.buffersAt(),
+                    ctx.bufferSlots().get(l.buffer().binding()),
                     l.buffer().element(), lowerExpr(l.index(), ctx));
             case Expr.BuiltinRead ignored -> throw new UnsupportedOperationException(
                     "graphics built-in inputs are GPU-only; the CPU backend runs compute kernels");
@@ -467,6 +501,7 @@ public final class CoreToTruffle {
                     lowerExpr(s.ifTrue(), ctx), lowerExpr(s.ifFalse(), ctx));
             case Expr.Param p -> new ParamNode(p.index());
             case Expr.Call c -> new CallNode(ctx.targets(), c.callee(),
+                    ctx.bufferSlots().isEmpty() ? -1 : ctx.buffersAt(),
                     c.arguments().stream().map(a -> lowerExpr(a, ctx)).toArray(ExprNode[]::new));
             case Expr.MathCall m -> new MathCallNode(m.fn(),
                     m.args().stream().map(a -> lowerExpr(a, ctx)).toArray(ExprNode[]::new));
@@ -1450,16 +1485,18 @@ public final class CoreToTruffle {
         }
     }
 
-    private static int[] bufferAt(VirtualFrame frame, int slot) {
-        return ((int[][]) frame.getArguments()[1])[slot];
+    private static int[] bufferAt(VirtualFrame frame, int argument, int slot) {
+        return ((int[][]) frame.getArguments()[argument])[slot];
     }
 
     private static final class BufferLoadNode extends ExprNode {
+        private final int argument;
         private final int slot;
         private final Type element;
         @Child private ExprNode index;
 
-        BufferLoadNode(int slot, Type element, ExprNode index) {
+        BufferLoadNode(int argument, int slot, Type element, ExprNode index) {
+            this.argument = argument;
             this.slot = slot;
             this.element = element;
             this.index = index;
@@ -1467,17 +1504,19 @@ public final class CoreToTruffle {
 
         @Override
         Object execute(VirtualFrame frame) {
-            return readColumnElement(bufferAt(frame, slot), (Integer) index.execute(frame), element);
+            return readColumnElement(bufferAt(frame, argument, slot), (Integer) index.execute(frame), element);
         }
     }
 
     private static final class BufferStoreNode extends StatementNode {
+        private final int argument;
         private final int slot;
         private final Type element;
         @Child private ExprNode index;
         @Child private ExprNode value;
 
-        BufferStoreNode(int slot, Type element, ExprNode index, ExprNode value) {
+        BufferStoreNode(int argument, int slot, Type element, ExprNode index, ExprNode value) {
+            this.argument = argument;
             this.slot = slot;
             this.element = element;
             this.index = index;
@@ -1486,7 +1525,8 @@ public final class CoreToTruffle {
 
         @Override
         void execute(VirtualFrame frame) {
-            writeColumnElement(bufferAt(frame, slot), (Integer) index.execute(frame), element, value.execute(frame));
+            writeColumnElement(bufferAt(frame, argument, slot), (Integer) index.execute(frame), element,
+                    value.execute(frame));
         }
     }
 
@@ -1496,6 +1536,7 @@ public final class CoreToTruffle {
     // else here.
 
     private static final class AtomicUpdateNode extends StatementNode {
+        private final int argument;
         private final int slot;
         private final Type element;
         private final AtomicOp op;
@@ -1503,7 +1544,9 @@ public final class CoreToTruffle {
         @Child private ExprNode index;
         @Child private ExprNode value;
 
-        AtomicUpdateNode(int slot, Type element, AtomicOp op, int previousSlot, ExprNode index, ExprNode value) {
+        AtomicUpdateNode(int argument, int slot, Type element, AtomicOp op, int previousSlot,
+                ExprNode index, ExprNode value) {
+            this.argument = argument;
             this.slot = slot;
             this.element = element;
             this.op = op;
@@ -1514,7 +1557,7 @@ public final class CoreToTruffle {
 
         @Override
         void execute(VirtualFrame frame) {
-            int[] words = bufferAt(frame, slot);
+            int[] words = bufferAt(frame, argument, slot);
             int i = (Integer) index.execute(frame);
             Object operand = value.execute(frame);
             Object old = readColumnElement(words, i, element);
@@ -1557,13 +1600,16 @@ public final class CoreToTruffle {
     }
 
     private static final class AtomicCompareExchangeNode extends StatementNode {
+        private final int argument;
         private final int slot;
         private final int previousSlot;
         @Child private ExprNode index;
         @Child private ExprNode expected;
         @Child private ExprNode desired;
 
-        AtomicCompareExchangeNode(int slot, int previousSlot, ExprNode index, ExprNode expected, ExprNode desired) {
+        AtomicCompareExchangeNode(int argument, int slot, int previousSlot, ExprNode index, ExprNode expected,
+                ExprNode desired) {
+            this.argument = argument;
             this.slot = slot;
             this.previousSlot = previousSlot;
             this.index = index;
@@ -1573,7 +1619,7 @@ public final class CoreToTruffle {
 
         @Override
         void execute(VirtualFrame frame) {
-            int[] words = bufferAt(frame, slot);
+            int[] words = bufferAt(frame, argument, slot);
             int i = (Integer) index.execute(frame);
             int comparator = (Integer) expected.execute(frame);
             int replacement = (Integer) desired.execute(frame);
@@ -1948,19 +1994,24 @@ public final class CoreToTruffle {
     private static final class CallNode extends ExprNode {
         private final Map<Function, CallTarget> targets;
         private final Function callee;
+        private final int buffersAt; // the caller's buffers, handed on after the arguments; -1 to hand on none
         @Children private final ExprNode[] arguments;
 
-        CallNode(Map<Function, CallTarget> targets, Function callee, ExprNode[] arguments) {
+        CallNode(Map<Function, CallTarget> targets, Function callee, int buffersAt, ExprNode[] arguments) {
             this.targets = targets;
             this.callee = callee;
+            this.buffersAt = buffersAt;
             this.arguments = arguments;
         }
 
         @Override
         Object execute(VirtualFrame frame) {
-            Object[] values = new Object[arguments.length];
+            Object[] values = new Object[buffersAt < 0 ? arguments.length : arguments.length + 1];
             for (int i = 0; i < arguments.length; i++) {
                 values[i] = arguments[i].execute(frame);
+            }
+            if (buffersAt >= 0) {
+                values[arguments.length] = frame.getArguments()[buffersAt];
             }
             return targets.get(callee).call(values);
         }
