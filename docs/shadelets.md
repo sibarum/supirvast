@@ -217,7 +217,8 @@ edit.
 An application composes its ubershader the way it composes anything else: a `ShaderSource` in its own sources,
 naming the shadelets it uses. `supirvast-maven-plugin` already scans a project's classes for every `ShaderSource` and
 lowers each to SPIR-V into the jar, so the application's build compiles its own ubershader, with no framework
-release. One composition yields four stages: the canvas's vertex and fragment and the panel's.
+release. Shaders that are made from one thing can be one class, a `ShaderBundle` that lists them. One composition yields
+four stages: the canvas's vertex and fragment and the panel's.
 
 The **manifest** is what the shader was composed of: each shadelet's name, role, id, and the hash of the style
 layout it reads. It is computed from the `Composition`, which is Java on the application's classpath, so nothing has

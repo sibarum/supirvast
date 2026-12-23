@@ -15,7 +15,7 @@ import java.util.stream.Stream;
 
 /**
  * The build-time half of shader pre-compilation: scans a directory of compiled classes for
- * {@link ShaderSource} implementations, lowers each with {@link CoreToSpirv}, and writes the binaries as
+ * {@link ShaderSource} and {@link ShaderBundle} implementations, lowers each source with {@link CoreToSpirv}, and writes the binaries as
  * classpath resources under {@link Shaders#RESOURCE_DIR} (plus the {@link Shaders#INDEX_RESOURCE} index).
  *
  * <p>Invoked reflectively by the {@code supirvast-maven-plugin} inside a class loader built from the
@@ -32,7 +32,7 @@ public final class ShaderBuildCompiler {
     }
 
     /**
-     * Compiles every {@link ShaderSource} found under {@code classesDir} into
+     * Compiles every {@link ShaderSource}, and every one in a {@link ShaderBundle}, found under {@code classesDir} into
      * {@code outputDir/META-INF/supirvast/shaders/}.
      *
      * @param classesDir root of the module's compiled classes to scan
@@ -57,21 +57,26 @@ public final class ShaderBuildCompiler {
             // Any other LinkageError (ExceptionInInitializerError, IncompatibleClassChangeError, a static
             // initializer that threw) means the class exists but is broken. Skipping it silently would emit
             // no .spv and leave it out of the index, turning a build error into a runtime one.
-            if (!ShaderSource.class.isAssignableFrom(type) || type.isInterface()
-                    || Modifier.isAbstract(type.getModifiers())) {
+            if (!ShaderSource.class.isAssignableFrom(type) && !ShaderBundle.class.isAssignableFrom(type)
+                    || type.isInterface() || Modifier.isAbstract(type.getModifiers())
+                    // A private one is a part of whatever holds it, such as a bundle, and could not be made here.
+                    || Modifier.isPrivate(type.getModifiers())) {
                 continue;
             }
-            ShaderSource source;
+            Object found;
             try {
-                source = (ShaderSource) type.getDeclaredConstructor().newInstance();
+                found = type.getDeclaredConstructor().newInstance();
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException("shader source " + className
                         + " must have a public no-arg constructor", e);
             }
-            ShaderSource clash = sources.put(source.name(), source);
-            if (clash != null) {
-                throw new IllegalStateException("shader name '" + source.name() + "' is declared by both "
-                        + clash.getClass().getName() + " and " + className);
+            if (found instanceof ShaderSource source) {
+                add(sources, source, className, false);
+            }
+            if (found instanceof ShaderBundle bundle) {
+                for (ShaderSource source : bundle.shaders()) {
+                    add(sources, source, className, true);
+                }
             }
         }
 
@@ -97,8 +102,19 @@ public final class ShaderBuildCompiler {
         return names;
     }
 
-    /**
-     * Removes what an earlier build here wrote and this one does not: a shader named by its code has a new name whenever
+/** Two of one name are a mistake, but for two bundles' that are one shader: what they are made from is alike there. */
+private static void add(TreeMap<String, ShaderSource> sources, ShaderSource source, String className, boolean bundled) {
+    ShaderSource clash = sources.putIfAbsent(source.name(), source);
+    if (clash == null || bundled && ContentHash.of(clash.module(), clash.target())
+            .equals(ContentHash.of(source.module(), source.target()))) {
+        return;
+    }
+    throw new IllegalStateException("shader name '" + source.name() + "' is declared by both "
+            + clash.getClass().getName() + " and " + className);
+}
+
+/**
+ * Removes what an earlier build here wrote and this one does not: a shader named by its code has a new name whenever
      * that changes, and the old binary would otherwise ship beside it until the next clean. Only what the index says
      * this compiler wrote.
      */

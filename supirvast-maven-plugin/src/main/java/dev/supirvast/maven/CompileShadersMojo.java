@@ -17,7 +17,8 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * Pre-compiles every {@code dev.supirvast.vastir.shader.ShaderSource} implementation in the project to
+ * Pre-compiles every {@code dev.supirvast.vastir.shader.ShaderSource} implementation in the project, and every
+ * source its {@code ShaderBundle}s list, to
  * SPIR-V, writing {@code META-INF/supirvast/shaders/<name>.spv} (plus an {@code index}) into the output
  * directory so the binaries ship in the jar and are loadable at runtime via {@code Shaders.load(name)}
  * without re-lowering.

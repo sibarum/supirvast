@@ -50,8 +50,28 @@ class ShaderBuildCompilerTest {
         }
     }
 
-    @Test
-    void compilesDiscoveredSourcesAndLoadsThemBack(@TempDir Path out) throws Exception {
+/** A renderer's shaders, said in one class: one of its own, and one that is another's, unchanged. */
+public static final class Passes implements ShaderBundle {
+    private record Named(String name, CoreModule module) implements ShaderSource {
+    }
+
+    @Override
+    public List<ShaderSource> shaders() {
+        return List.of(new Named("test-bundled.frag", new MagentaFragment().module()), new MagentaFragment());
+    }
+}
+
+@Test
+void compilesEveryShaderOfABundle(@TempDir Path out) throws Exception {
+    List<String> names = ShaderBuildCompiler.compile(Path.of(Passes.class.getProtectionDomain()
+            .getCodeSource().getLocation().toURI()), out);
+    assertTrue(names.containsAll(List.of("test-bundled.frag", "test-magenta.frag")), "discovered names: " + names);
+    assertEquals(SPIRV_MAGIC, magic(Files.readAllBytes(
+            out.resolve(Shaders.RESOURCE_DIR).resolve("test-bundled.frag.spv"))));
+}
+
+@Test
+void compilesDiscoveredSourcesAndLoadsThemBack(@TempDir Path out) throws Exception {
         Path testClasses = Path.of(MagentaFragment.class.getProtectionDomain()
                 .getCodeSource().getLocation().toURI());
 
