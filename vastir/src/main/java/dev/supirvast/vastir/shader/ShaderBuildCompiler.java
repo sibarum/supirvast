@@ -86,6 +86,7 @@ public final class ShaderBuildCompiler {
         List<String> names = new ArrayList<>(sources.keySet());
         if (!names.isEmpty()) {
             Files.createDirectories(shaderDir);
+            removeStale(shaderDir, names);
             for (ShaderSource source : sources.values()) {
                 byte[] spirv = new CoreToSpirv().lower(source.module(), source.target()).toByteArray();
                 writeIfChanged(shaderDir.resolve(source.name() + ".spv"), spirv);
@@ -94,6 +95,23 @@ public final class ShaderBuildCompiler {
                     (String.join("\n", names) + "\n").getBytes(StandardCharsets.UTF_8));
         }
         return names;
+    }
+
+    /**
+     * Removes what an earlier build here wrote and this one does not: a shader named by its code has a new name whenever
+     * that changes, and the old binary would otherwise ship beside it until the next clean. Only what the index says
+     * this compiler wrote.
+     */
+    private static void removeStale(Path shaderDir, List<String> names) throws IOException {
+        Path index = shaderDir.resolve("index");
+        if (!Files.exists(index)) {
+            return;
+        }
+        for (String old : Files.readAllLines(index)) {
+            if (!old.isBlank() && !names.contains(old)) {
+                Files.deleteIfExists(shaderDir.resolve(old + ".spv"));
+            }
+        }
     }
 
     /** Fully-qualified names of all classes under {@code classesDir} (skipping any missing directory). */

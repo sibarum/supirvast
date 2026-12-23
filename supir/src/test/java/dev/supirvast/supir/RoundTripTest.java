@@ -338,6 +338,16 @@ class RoundTripTest {
         }
     }
 
+    @Test
+    void discardRoundTrips() {
+        CoreModule parsed = Supir.parseModule("""
+                fragment main {
+                  discard
+                }""");
+        assertFixpoint(parsed);
+        assertTrue(Supir.print(parsed).contains("discard"));
+    }
+
     private static void assertValidSpirv(CoreModule module) {
         byte[] spirv = new CoreToSpirv().lower(module).toByteArray();
         assertTrue(spirv.length > 20 && spirv.length % 4 == 0, "implausible SPIR-V length " + spirv.length);

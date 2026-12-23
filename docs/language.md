@@ -1,8 +1,57 @@
 # A staged shader language over `kernel`: macros, structure, proofs and tools
 
-Status: **design, not built.** Drafted 2026-12-20, and revised the same day to make the language staged: programs
-that run at build time and write shaders. Nothing here exists yet; what is left to settle is listed at the end. It
-builds on docs/templates.md and docs/shadelets.md, and on the `kernel` level planned in TODO.md.
+Status: **step 1 of the plan is built** (2026-12-22, see *What is built*), and tried on a BRDF; the rest is design. Drafted 2026-12-20, and revised the same day to make the language staged: programs
+that run at build time and write shaders. Revised 2026-12-22 with what vexelray-game-engine needs of it
+(*What the game engine needs*), and the plan reordered around that. What is left to settle is listed at the end. It builds on docs/templates.md and docs/shadelets.md, and on the `kernel` level planned in TODO.md.
+
+## What is built
+
+Modules `vastir-lang` (package `dev.supirvast.lang`, and the thin `kernel` in `dev.supirvast.kernel`) and
+`vastir-lang-testing`. A file is a resource, `.svl` for now; the language has no name yet.
+
+```
+struct Hit { d: f32, at: vec3 }
+const MOST = 24;
+extern fn noise(p: vec3) -> f32;          // given by Java when the file is loaded
+
+fn march(from: vec3, along: vec3) -> Hit {
+    var t = 0.0;
+    for step in 0..MOST {
+        let d = length(from + t * along) - 1 + 0.1 * noise(from);
+        if d < 1e-4 { break; }
+        t += d;
+    }
+    return Hit(d: t, at: from + t * along);
+}
+
+test "it stops outside" for p in vec3(2)..vec3(3) samples 500 {
+    let hit = march(p, normalize(-p));
+    assert hit.d >= 0;                    // on the CPU, and on the GPU
+    agree hit within 1e-4;                // the one against the other
+}
+```
+
+- **Types**: `bool i32 u32 f32 vec2 vec3 vec4`, structs, arrays `[T; n]`. Nothing converts by itself but a whole number
+  written out: `2 * x` is of `f32` if `x` is, and `n * x` with an `i32` n is an error.
+- **Statements**: `let`, `var`, `=` and `+=` and the like to a variable or any part of one (lanes too: `v.xz = ...`), `if`,
+  `for i in a..b`, `while`, `break`, `continue`, `return`, `discard`. `if` is an expression as well. `&&` and `||` stop early.
+- **Refused**: recursion, a name used again inside its own scope, a path that returns nothing, code nothing reaches, a
+  division or an index known to be wrong. Every mistake in a file is reported at once, at its line and column, and what
+  follows from a mistake is not reported again.
+- **From Java**: `Lang.load(Owner.class, "file.svl", given...)` is a `Unit`; `function(name)` is a `core.Function` and
+  `with(name)` it and all it calls, which is what a shadelet's `helpers()` wants.
+- **Tests**: `LangTests.of(unit)` is a JUnit `@TestFactory`'s stream. Samples are the same at every run.
+- **The build**: `compile-shaders` checks every `.svl` among a module's classes and fails at the line. `ContentHash` names a
+  compiled shader by its code.
+- **Not there**: buffers, textures, stages, push constants (step 2), 64-bit and small integers, matrices, generics.
+
+What it was found to cost, on the two fractals of vexelray-game-engine moved over from Java: every number they give on
+the CPU is the same to the bit, over 20,000 points each. On the CPU they take as long as they did, within a tenth. A
+frame of the demo on an RTX 5070 Ti Laptop takes no longer, and one filled by the Mandelbulb gem 3 to 9% less; why was
+not looked into. Structs in variables are held as a variable a member, since a write to a part of a value copies all of
+it on the CPU: before that the Mandelbulb was a third slower there.
+
+`x != x` is no test for a NaN on a GPU: a driver may take it that there are none, and NVIDIA's does.
 
 ## The problem
 
@@ -282,39 +331,172 @@ CPU == GPU == a Java reference. Further:
   proof is a failing test, not a silent assumption.
 - **Each dial at each setting, each binding, each rule on and off**, as in docs/templates.md.
 
+## What the game engine needs
+
+`vexelray-game-engine` is the first project to write its shaders in `core` at length: by 2026-12-22 a marcher, a clip-shell
+technique, a composition of shadelets, two fractals and their CPU twin, about 2,200 lines of Java. This section is what
+that found, and it is why the plan below is in the order it is. The design above stands; what changes is what comes first.
+
+### What it costs today
+
+`leaningAt` leans a surface's normal with the slope of a fractal's orbit traps. In Java it is 30 lines, most of them
+`new Statement.Assign(...)` and `new Expr.Read(...)`. The same function in the language (a sketch):
+
+```
+fn leaningAt(o: Object, p: point<World>, n: unit<World>, eps: f32<World>, r: Relief) -> unit<World> {
+    var g = vec3(0);
+    for c in comptime CORNERS {
+        let s = fieldAt(o, p + c * eps);
+        g += c * (r.trapA * s.trapA + r.trapB * s.trapB);
+    }
+    let width = eps / o.scale;
+    g = (g - n * dot(g, n)) * 0.25 / (width * (1 + sq(width / r.grain)));
+    return normalize(n - g / (1 + length(g) / r.most));
+}
+```
+
+The length is the smaller cost. What went wrong, or nearly did, was all of kinds a compiler would have caught:
+
+| Found while writing it | What would catch it |
+| --- | --- |
+| An object's record is read as `load(object + 4)`: some 50 bare offsets, and the CPU twin has five more of its own, in Java, that must agree with them | structs in buffers, and their layout generated for Java |
+| An object, a look, a shell and a style are all an `i32` into one table, and any can be passed for another | a typed handle for each |
+| A push constant is said three times: its place in a list of names, a constant, and the Java that writes it | one struct, both sides generated |
+| `sample.z` is the first trap | structs as results: `core` has had them since 2026-12-20, and nothing made them easy to use |
+| A width in the world's units divided by hand into the object's, right only because it was remembered | spaces |
+| A parameter added to `shade` broke a test in another module, found by the full build: a call there is a row of 15 floats | calls and tests in the language |
+| A compiled shader is named by the layouts it was made from and a revision string moved by hand, **not by its code**. Change a fractal and forget to rebuild a game, and it draws the old shape and stands on the new one | a name that is a hash of the code |
+| Leaving a loop is `left = 0`, four times, for want of a `break`; a pixel is abandoned by losing the depth test, for want of a `discard` | both, in `core` |
+
+### Requirements
+
+**R1. The first language is small, and Java can use it at once.** Functions, structs, `let` and `var`, operators,
+swizzles, `for`, `while`, `break`, `continue`, early `return`; no stages. Under it is a **thin `kernel`**: the checked tree, with spans, and one legalization to `core`.
+**A function in it is a `core.Function` to a Java host, and it may call one a Java host gives it.** That is all a
+shadelet's `helpers()` asks for, so a fractal can move over by itself, the week the parser works. This settles for the
+unstaged language what *Java and build-time code together* leaves open for the staged one.
+
+**Why `kernel` from the start, and how much of it.** There are to be four backends (SPIR-V, Truffle, JVM bytecode, WGSL),
+and whatever goes into `core` is written four times. What can be said in terms of `core` belongs above it and is written
+once: loops and leaving them, swizzles, compound assignment, handles and tables, spaces and their erasure. The checker needs a
+tree of its own to hang types on in any case, and it may as well be the one staging later expands into, or the front end is
+written twice. What `kernel` does **not** have yet is the rest of TODO.md's plan for it: sum types, monomorphizing,
+defunctionalizing, recursion, Java builders, provenance chains. They come with the step that uses them, and until
+staging does, `kernel` is the language's own business and free to change.
+
+**R2. Types come with it**, not after it. A wrong operand is an error at its line and column, where today it is an
+exception from the lowering that names neither.
+
+**R3. A compiled shader is named by its code**: a hash of the `core` that was lowered, spans left out, and of the target.
+The build writes the name beside the binary, so nothing need lower a shader at run time to find out what it is called.
+*Built as `ContentHash`, with one part missing:* a shader still builds its `core` at startup to be hashed, 0.13 s for the
+game engine's two.
+
+**R4. Layouts are said once.** A struct may be a buffer's element, a push constant block or a stage interface, and the
+build generates the Java that writes it and reads it. A table of mixed records, which a world's is, needs one thing more: a **handle**
+`ref<Object>`, a typed index into a buffer of words, so `o.scale` is a load at an offset nobody writes. The `@Style`
+records of vexelray-canvas already generate half of this and should end as one of its users.
+
+**R5. Spaces early.** `World`, `Local` and `View`, and `point`, `vec` and `unit` as kinds of vector: a point does not scale, a
+unit vector stays one only through a turn. They need no staging, and a 3D engine confuses them daily. Uniformity can wait;
+nothing here has a barrier.
+
+**R6. Tests in the language, CPU against GPU, from the first step.** Not a tool for later: here the CPU run is not only
+evidence, it is what the player stands on.
+
+**R7. The CPU path fast enough to ship.** The game runs shader functions on the CPU in every step of the world. Measured
+2026-12-22 on a JVM without Graal's compiler, where Truffle only interprets: 0.5 us for a sphere's distance, 4 to 5 for a
+Mandelbulb's, and a person pressed against a carved thing takes 1 to 2 ms of a 16 ms step. One function has already been
+written a second time by hand in Java to avoid the call (`Twin.off`), which is the copy that drifts. Wanted: `core` to **JVM
+bytecode** (the class-file API), vectors taken apart into locals, buffers read from a `float[]` or a segment. To measure
+first: the same with Graal's compiler present. A shipped game cannot count on having it, but it says what is there to win.
+The interpreter stays, for the debugger, and as the reference the bytecode is tested against.
+
+**R8. Derivatives as a pass, before they are a binding.** A forward derivative of a `core.Function` along a direction is a
+rewrite of `core`, and needs neither staging nor generics. A normal takes four distances today and relief four more, each a
+whole Mandelbulb. It does not replace differences everywhere: a difference over a pixel's width is also a filter, and an
+exact slope at a point shimmers where detail is finer than a pixel. So it is a choice the shader makes.
+
+**R9. `comptime` parameters before quotes.** The first thing wanted of staging is the plainest: one function in two forms.
+The Mandelbulb works out a proved step with up to 24 tries a point; collision needs that and the picture does not. A
+`comptime prove: bool` and a build-time `if` say so. Composition by quotes is wanted too, but the Java that does it works.
+
+**R10. In `core`, only what a backend alone can do**: `discard`, and a promise about the written depth (SPIR-V's
+`DepthGreater` and `DepthLess`), so a hidden clip shell is not marched. `break` and `continue` are legalized to a flag, as
+they are written by hand today, and go into `core` if a driver is measured to compile that worse. A table of words needs
+nothing of `core`; a struct with a driver's own layout, in a push constant block or an interface, may (R4).
+
+Not needed by it, and so later: exact numerics, tiers, solver-backed claims, rewrite rules, subgroups, pass graphs.
+
+### Its first program
+
+A principled BRDF, which the engine wants next: GGX with energy compensation, Fresnel, metal, clearcoat, thin film. It is
+mathematics nearly all the way through, it is written fresh, so nothing is ported, and it has a test that needs no reference
+picture: under even white light a white surface returns no more than it is given, at any roughness. f it is not plainly
+better to write there than in Java, stop and change the language.
+
+**Written 2026-12-23**, as `light.svl` in vexelray-game-shadelets: that, and a sky, about 200 lines and 130 of
+tests. It is plainly better. The formulas read as they do in the papers, and the file says of itself what no test in
+Java said of a shader there: it adds the light up over all directions, on both backends, from inside. What the language did:
+
+- The checker stopped a real mistake before anything ran: three colour channels' phases mixed with the eye's three curves,
+  a `vec3` where an `f32` was meant.
+- `test` found another: a film thinning to nothing did not become the bare surface.
+- A struct goes over from Java as one argument, so a light is `lit(surface, toward)` and not fifteen floats.
+
+What was missing, to add when a step is near it:
+
+- **`near(a, b, within)`** for vectors: `abs(x.x - y.x) < e && ...` was written out five times.
+- **What a failed `assert` of several parts was given**: it shows both sides of one comparison, not of `a && b`.
+- **Libraries.** The next surface's file will want these functions, and so far only Java can hand them over.
+
 ## Plan
 
-In order of dependency. Each step lands on its own and is useful without the ones after it.
+In order of what the game engine needs, within what depends on what. Each step lands on its own and is useful without the
+ones after it. The order drafted first began with the whole of `kernel`, then staging. Here `kernel` starts thin, grows with
+the steps that need it, and staging waits until the plain language has been used in earnest.
 
-1. **`kernel` with spans.** `Struct`, fixed `Array`, spans and provenance from `kernel` to `core`, SPIR-V debug lines
-   and Truffle source sections. Java builders over it. First user: `PbrShader` built through `kernel` instead of `Body`.
-   *Begun:* statement spans in `core`, and `Struct` and fixed `Array` in `type` and `core`, through both lowerings
-   (part 1).
-2. **The shader language, unstaged.** A parser for shader code alone: functions, structs, stages, tests. First
-   acceptance test: `PbrShader` ported into the language, shorter than the original and equal to it under the harness.
-3. **Staging.** The build-time interpreter on Truffle, `comptime` parameters, typed quotes and splices, hygiene, fuel.
-   First user: unrolling and the float bindings of a generic `dot` and polynomial (step 1 of docs/templates.md, as a
-   library).
-4. **The numeric library.** Capabilities checked before expansion, then the big integer binding over `LimbLowering`'s
-   scheme, exact against `BigInteger` (steps 2 and 3 of docs/templates.md).
-5. **Spaces, encodings and uniformity** in the type checker, with provenance in their errors.
-6. **The pixel debugger**, over spans and Truffle's instruments.
-7. **Shadelets and pass graphs as libraries.** Second acceptance test: `CanvasShader` and its shadelets, the
-   composition written in the language.
-8. **Rewrite rules, and solver-backed claims and rules.** The dual-number and interval bindings.
-9. **The language server, the build-time debugger and the expansion view**, once the syntax has settled.
+1. **The shader language, unstaged, over a thin `kernel`** (R1, R2, R3, R6). Parser, types, spans to the expression, the
+   legalization to `core`, `test` blocks run CPU == GPU, content names, the Maven goal; `discard` in `core`. **Built
+   2026-12-22**, and `mandelbulbAt` and `mengerAt` ported; the BRDF followed on
+   2026-12-23 (*Its first program*). *Already there:* statement
+   spans, `Struct` and fixed `Array`. Acceptance: the game engine's BRDF written in it; then `mandelbulbAt` ported, equal
+   to the original on both backends.
+2. **Layouts** (R4, R10). Structs in buffers, push constants and interfaces, handles, and the Java for them generated.
+   Legalized to loads of words wherever `core` can already say it.
+   Acceptance: `ShellShader` ported, with no offset written by hand on either side.
+3. **Spaces** (R5), in the checker of step 1. Encodings (`Linear`, `Srgb`) with them, since they are the same mechanism.
+4. **`core` to JVM bytecode** (R7). It depends on nothing here and can go beside any step, first if a world holds a crowd.
+5. **The derivative pass** (R8). Depends only on `core`.
+6. **`comptime` parameters** (R9): build-time values and `if`, unrolling, specialised forms. The start of the build-time
+   interpreter, on Truffle, with fuel.
+7. **Typed quotes.** Splices, hygiene, provenance chains, expanding to the `kernel` that is there. First user: unrolling and the
+   float bindings of a generic `dot` and polynomial (step 1 of docs/templates.md, as a library).
+8. **The pixel debugger**, over spans and Truffle's instruments. It needs only step 1, and moves up the first time a
+   picture is wrong and nobody can see why.
+9. **Shadelets and pass graphs as libraries.** Acceptance: the game engine's `WorldComposition`, then `CanvasShader` and its
+   shadelets, the composition written in the language.
+10. **The numeric library.** Capabilities checked before expansion, then the big integer binding over `LimbLowering`'s
+    scheme, exact against `BigInteger` (steps 2 and 3 of docs/templates.md). The dual-number and interval bindings.
+11. **Uniformity in types, rewrite rules, and solver-backed claims and rules.**
+12. **The language server, the build-time debugger and the expansion view**, once the syntax has settled. Colouring and
+    errors in an editor can come any time after step 1.
 
-Two shaders are the acceptance tests because they test different things: `PbrShader` math and generics,
-`CanvasShader` composition and spaces. If either is not clearer in the language than in Java, the design is wrong
+The acceptance tests differ because they test different things: the BRDF mathematics, `ShellShader` layouts and spaces,
+`WorldComposition` and `CanvasShader` composition. If any is not clearer in the language than in Java, the design is wrong
 where it is unclear, and that is where to change it.
 
 ## Open questions
 
-- **A name**, and a file extension.
-- **Where it lives.** A module of its own in supir-vast (it must not reference VexelRay), with shadelet hosts written
+- **A name**, and a file extension. It is `.svl` until there is one.
+- **Where it lives.** Modules of its own in supir-vast, as built (it must not reference VexelRay), with shadelet hosts written
   in vexelray-canvas in the language.
 - **How much the build-time language has.** Enough to write the libraries above is the floor. Whether it reads files
   (a table, an atlas's layout) or calls Java, and so whether a build stays a function of its sources, is not settled.
+- **How a handle is checked.** `ref<Object>` is read from a table of numbers, so something has to vouch for it: the
+  generated writer, a check on the CPU path only, or both.
+- **Where a file's imports come from.** A game's shader calls functions from an engine's jar. By name, by hash, or by the
+  Java that joins them.
 - **Java and build-time code together.** Whether a Java builder can call a build-time function and get `kernel`
   back, so a Java host can use a library written in the language before it moves.
 - **Capabilities checked before expansion, or after.** Checking a generic body against its capability is what keeps an

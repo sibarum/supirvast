@@ -180,6 +180,7 @@ final class Printer {
     private void printStatement(Statement s) {
         switch (s) {
             case Statement.ReturnVoid ignored -> line("ret");
+            case Statement.Discard ignored -> line("discard");
             case Statement.Return r -> line("ret " + emitToAtom(r.value()));
             case Statement.StoreResult sr -> line("store_result " + emitToAtom(sr.value()));
             case Statement.BufferStore bs ->
@@ -649,6 +650,7 @@ final class Printer {
                 collectRegion(loop.body(), res);
             }
             case Statement.ReturnVoid ignored -> { /* nothing to collect */ }
+            case Statement.Discard ignored -> { /* nothing to collect */ }
         }
     }
 

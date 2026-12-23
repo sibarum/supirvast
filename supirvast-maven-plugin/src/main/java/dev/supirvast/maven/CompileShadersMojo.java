@@ -44,6 +44,8 @@ public class CompileShadersMojo extends AbstractMojo {
     @Parameter(property = "supirvast.compileShaders.skip", defaultValue = "false")
     private boolean skip;
 
+    private static final String CHECKER_CLASS = "dev.supirvast.lang.LangBuild";
+
     @Override
     public void execute() throws MojoExecutionException {
         if (skip) {
@@ -67,6 +69,7 @@ public class CompileShadersMojo extends AbstractMojo {
         // Platform parent: the project classpath must be self-contained so ShaderSource, the project's
         // implementations, and CoreToSpirv all resolve from one loader (and never from the plugin's).
         try (URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader())) {
+            checkLanguage(loader);
             Class<?> compiler = loader.loadClass(COMPILER_CLASS);
             @SuppressWarnings("unchecked")
             List<String> names = (List<String>) compiler
@@ -86,6 +89,28 @@ public class CompileShadersMojo extends AbstractMojo {
                     + e.getCause().getMessage(), e.getCause());
         } catch (ReflectiveOperationException | java.io.IOException e) {
             throw new MojoExecutionException("shader pre-compilation failed", e);
+        }
+    }
+
+    /**
+     * Checks the module's shader-language files, so that a mistake in one fails the build at its line rather than whoever
+     * first loads it. A project that does not use the language has no checker on its classpath, and nothing to check.
+     */
+    private void checkLanguage(ClassLoader loader) throws MojoExecutionException, ReflectiveOperationException {
+        Class<?> checker;
+        try {
+            checker = loader.loadClass(CHECKER_CLASS);
+        } catch (ClassNotFoundException e) {
+            return;
+        }
+        int files;
+        try {
+            files = (Integer) checker.getMethod("check", Path.class).invoke(null, classesDirectory.toPath());
+        } catch (InvocationTargetException e) {
+            throw new MojoExecutionException("checking the shader language\n" + e.getCause().getMessage(), e.getCause());
+        }
+        if (files > 0) {
+            getLog().info("Checked " + files + " shader-language file(s)");
         }
     }
 }

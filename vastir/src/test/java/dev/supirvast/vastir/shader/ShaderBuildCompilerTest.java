@@ -75,6 +75,21 @@ class ShaderBuildCompilerTest {
         assertEquals(before, Files.getLastModifiedTime(spv));
     }
 
+    /** A shader named by its code leaves its old name behind when it changes; what this compiler did not write stays. */
+    @Test
+    void removesWhatAnEarlierBuildWroteAndThisOneDoesNot(@TempDir Path out) throws Exception {
+        Path testClasses = Path.of(MagentaFragment.class.getProtectionDomain()
+                .getCodeSource().getLocation().toURI());
+        Path shaders = Files.createDirectories(out.resolve(Shaders.RESOURCE_DIR));
+        Files.writeString(shaders.resolve("index"), "old.frag.1234\ntest-magenta.frag\n");
+        Files.write(shaders.resolve("old.frag.1234.spv"), new byte[4]);
+        Files.write(shaders.resolve("by-hand.spv"), new byte[4]);
+        ShaderBuildCompiler.compile(testClasses, out);
+        assertFalse(Files.exists(shaders.resolve("old.frag.1234.spv")));
+        assertTrue(Files.exists(shaders.resolve("by-hand.spv")));
+        assertTrue(Files.exists(shaders.resolve("test-magenta.frag.spv")));
+    }
+
     @Test
     void loadOrLowerFallsBackToLoweringWithoutTheResource() {
         byte[] lowered = Shaders.loadOrLower(new MagentaFragment());

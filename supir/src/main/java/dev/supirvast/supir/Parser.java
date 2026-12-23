@@ -300,6 +300,10 @@ final class Parser {
                 }
                 yield new Statement.ReturnVoid();
             }
+            case "discard" -> {
+                advance();
+                yield new Statement.Discard();
+            }
             case "store_result" -> {
                 advance();
                 yield new Statement.StoreResult(atom(scope));

@@ -270,8 +270,12 @@ highest-value next proof; **P1** deepens the language; **P2** broadens targets; 
 - [ ] The `kernel` IR level (above `core`) + feeder passes (monomorphize, defunctionalize, recursion→loop) and a
       `kernel→core` legalization (tag-encode sum types, match→if/else). `type` gains Struct + fixed Array (done, below).
       A staged shader language over it (build-time code writes shaders as typed quotes), with source spans,
-      checked spaces and uniformity, and a pixel debugger on the CPU: [`docs/language.md`](docs/language.md),
-      design only.
+      checked spaces and uniformity, and a pixel debugger on the CPU: [`docs/language.md`](docs/language.md).
+      *Built 2026-12-22, step 1 of its plan:* the unstaged language over a thin `kernel` (`vastir-lang`,
+      `vastir-lang-testing`), for vexelray-game-engine; `kernel` grows from there. The engine's BRDF is written in it
+      (2026-12-23). *Next:* layouts. A name for it is wanted.
+- [ ] A shader named by `ContentHash` builds its `core` at startup only to learn its name (0.13 s for
+      vexelray-game-engine's two). The build knows it, and could write it where the class can read it.
 - [x] Source spans in `core` (2026-12-20), the first piece of the above. `SourceFile`, `SourceSpan`; `Region` keeps
       one span per statement, outside its equality. `Body.at`, `Supir.parseModule(name, source)`, and `BranchFusion`
       keeping spans through what it rewrites. `CoreToSpirv`: `OpString`/`OpSource` (with `OpSourceContinued`) and an

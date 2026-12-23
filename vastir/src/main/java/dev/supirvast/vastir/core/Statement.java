@@ -18,6 +18,13 @@ public sealed interface Statement {
     record Return(Expr value) implements Statement {}
 
     /**
+     * Ends the fragment, writing neither colour nor depth: GLSL's {@code discard}. From a called function it ends the
+     * whole invocation, not the call. Fragment shaders only; on the CPU, where nothing is drawn, whoever runs the
+     * function is told by vast's {@code Discarded}.
+     */
+    record Discard() implements Statement {}
+
+    /**
      * Writes an int value to element 0 of the shader's output storage buffer (descriptor set 0, binding 0).
      * This is how a compute shader produces an observable result on the GPU; the CPU backend does not model
      * it (the differential harness reads CPU results via {@link Return} instead).

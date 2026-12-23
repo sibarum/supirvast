@@ -1,0 +1,232 @@
+// What the language has, said in it, and held to on both backends.
+
+const COUNT = 6;
+const HALF: f32 = 0.5;
+const LOG2 = log(2.0);
+const CORNERS = [vec3(1, -1, -1), vec3(-1, -1, 1), vec3(-1, 1, -1), vec3(1, 1, 1)];
+const PRIMES = [2, 3, 5, 7, 11, 13];
+
+struct Hit {
+    d: f32,
+    at: vec3,
+    steps: i32,
+}
+
+struct Path {
+    hits: [Hit; 3],
+    count: i32,
+}
+
+extern fn halved(x: f32) -> f32;  // given by Java
+
+fn near(a: f32, b: f32, within: f32) -> bool {
+    return abs(a - b) <= within;
+}
+
+// --- loops ---
+
+fn firstOver(limit: i32) -> i32 {
+    var found = -1;
+    for i in 0..COUNT {
+        if PRIMES[i] > limit {
+            found = i;
+            break;
+        }
+    }
+    return found;
+}
+
+fn returnsFromInside(limit: i32) -> i32 {
+    for i in 0..COUNT {
+        if PRIMES[i] > limit { return i; }
+    }
+    return -1;
+}
+
+fn oddSum(n: i32) -> i32 {
+    var sum = 0;
+    for i in 0..n {
+        if i % 2 == 0 { continue; }
+        sum += i;
+    }
+    return sum;
+}
+
+// Every way out of a turn at once, some of them only sometimes, against the same thing worked out without any.
+fn tangled(n: i32, stop: i32) -> i32 {
+    var out = 0;
+    for i in 0..n {
+        if i % 3 == 0 {
+            if i > stop { break; }
+            out += 100;
+            if i % 2 == 0 { continue; }
+        } else if i % 3 == 1 {
+            out += 10;
+        } else {
+            continue;
+        }
+        out += 1;
+        for j in 0..5 {
+            if j == 2 { break; }
+            out += 1000;
+        }
+    }
+    return out;
+}
+
+fn untangled(n: i32, stop: i32) -> i32 {
+    var out = 0;
+    var going = true;
+    for i in 0..n {
+        let third = i % 3;
+        if going && third == 0 && i > stop { going = false; }
+        if going {
+            if third == 0 { out += 100; }
+            if third == 1 { out += 10; }
+            if third == 1 || third == 0 && i % 2 != 0 { out += 2001; }
+        }
+    }
+    return out;
+}
+
+fn collatz(from: i32) -> i32 {
+    var n = from;
+    var steps = 0;
+    while n != 1 {
+        n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 };
+        steps += 1;
+        if steps > 500 { break; }
+    }
+    return steps;
+}
+
+test "a loop is left where it says" for limit in -5..20 {
+    assert firstOver(limit) == returnsFromInside(limit);
+    assert firstOver(6) == 3;
+    assert firstOver(100) == -1;
+}
+
+test "a turn is left where it says" for n in 0..40, stop in -5..45 {
+    assert oddSum(n) == (n / 2) * (n / 2);
+    assert tangled(n, stop) == untangled(n, stop);
+}
+
+test "a while asks before each turn" {
+    assert collatz(27) == 111;
+    assert collatz(1) == 0;
+}
+
+// The right side of && would read past the end.
+test "&& and || stop at an answer" {
+    var i = 0;
+    while i < COUNT && PRIMES[i] < 100 { i += 1; }
+    assert i == COUNT;
+    var j = 0;
+    while !(j >= COUNT || PRIMES[j] > 6) { j += 1; }
+    assert j == 3;
+    let k = COUNT;
+    let safe = if k < COUNT { PRIMES[k] } else { -1 };
+    assert safe == -1;
+    var turns = 0;
+    var m = 0;
+    while m < COUNT && PRIMES[m] < 100 {
+        m += 1;
+        turns += 1;
+        if m == COUNT { m = 1000; break; }
+    }
+    assert turns == COUNT;
+}
+
+// --- values ---
+
+test "lanes" for v in vec4(-3)..vec4(3), s in 0.5..2.0 {
+    assert v.wzyx.x == v.w;
+    assert v.rgb.z == v.z;
+    assert vec4(v.xy, v.zw).z == v.z;
+    assert (v * s).y == v.y * s;
+    assert (1 - v).x == 1 - v.x;
+    var u = v;
+    u.zx = v.xz;
+    assert u.x == v.z && u.z == v.x && u.y == v.y;
+    u.y *= 2;
+    assert u.y == v.y * 2;
+    u.xy += vec2(1, 2);
+    assert u.x == v.z + 1;
+    assert near(dot(v.xyz, v.xyz), sq(length(v.xyz)), 1e-4);
+    assert max(v, 0).x >= 0;
+}
+
+test "structs and arrays are values" for p in vec3(-1)..vec3(1), n in 0..3 {
+    var path = Path(hits: [Hit(d: 0, at: vec3(0), steps: 0); 3], count: 0);
+    path.hits[n] = Hit(steps: n, d: p.x, at: p);
+    path.hits[n].at.y = 7;
+    path.hits[n].d -= 1;
+    path.count += 1;
+    let before = path;
+    path.hits[n].d = 50;
+    assert before.hits[n].d == p.x - 1;
+    assert before.hits[n].at.y == 7;
+    assert before.hits[n].at.z == p.z;
+    assert before.hits[(n + 1) % 3].steps == 0;
+    assert path.hits[n].d == 50;
+    assert before.count == 1;
+    agree before within 1e-6;
+}
+
+struct Pair { a: vec2, b: vec2 }
+struct Nest { p: Pair, q: Pair, n: i32 }
+
+fn turned(p: Pair) -> Pair {
+    return Pair(a: p.b, b: p.a);
+}
+
+test "a struct may be made of what it replaces" for p in vec4(-1)..vec4(1), n in 0..2 {
+    var x = Pair(a: p.xy, b: p.zw);
+    x = Pair(a: x.b, b: x.a);
+    assert x.a.x == p.z && x.b.x == p.x;
+    x = turned(x);
+    assert x.a.x == p.x && x.b.y == p.w;
+    var nest = Nest(p: x, q: turned(x), n: n);
+    nest = Nest(p: nest.q, q: nest.p, n: nest.n + 1);
+    nest.p.a.y = 9;
+    assert nest.p.a.x == p.z && nest.p.a.y == 9 && nest.q.a.y == p.y && nest.n == n + 1;
+    nest.q = nest.p;
+    nest.p.a.x += 1;
+    assert nest.q.a.x == p.z && nest.q.a.y == 9;
+    let chosen = if n == 0 { nest.p } else { turned(nest.q) };
+    assert chosen.b.x == (if n == 0 { p.x } else { p.z });
+    let both = [nest.p, x];
+    assert both[n].a.y == (if n == 0 { 9 } else { p.y });
+    agree nest within 0;
+}
+
+test "whole numbers" for a in -1000..1000, b in 1..50 {
+    assert (a / b) * b + a % b == a;
+    assert min(a, b) <= max(a, b);
+    assert abs(a) >= 0;
+    assert clamp(a, -b, b) <= b && clamp(a, -b, b) >= -b;
+    assert (a << 3) == a * 8;
+    assert (a & 1) == abs(a % 2);
+    assert u32(a) >> 31 == (if a < 0 { u32(1) } else { u32(0) });
+    assert ~a == -a - 1;
+    assert i32(f32(a)) == a;
+    assert (a <= b) == !(a > b);
+}
+
+test "bits" for x in -10.0..10.0 {
+    assert bitsFloat(floatBits(x)) == x;
+    assert floatBits(1.0) == 0x3f800000;
+}
+
+test "constants are settled as they would be" for two in 2..3 {
+    assert near(LOG2, log(f32(two)), 1e-6);
+    assert HALF * 2 == 1;
+    var sum = vec3(0);
+    for i in 0..4 { sum += CORNERS[i]; }
+    assert length(sum) == 0;
+}
+
+test "a function from Java" for x in 0.0..100.0 {
+    assert near(halved(x) * 2, x, 1e-4);
+    agree sin(x) * HALF within 1e-4;
+}

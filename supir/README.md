@@ -113,7 +113,7 @@ Introduce a name; emit no instruction. Valid at module level or at the top of a 
 - `NAME = subgroup reduce|inclusive|exclusive OP, ATOM` — `OP` is `add mul min max and or xor`;
   `NAME = subgroup shuffle index|xor|up|down, ATOM, LANE`; `NAME = subgroup vote all|any|all_equal, ATOM`.
   Like `barrier`, only in uniform control flow.
-- `ret` / `ret ATOM` — return · `store_result ATOM` — write the kernel result buffer
+- `ret` / `ret ATOM` — return · `discard` — end the fragment, drawing nothing · `store_result ATOM` — write the kernel result buffer
 - `if COND { … }` / `if COND { … } else { … }`
 - `loop while COND { … }`
 

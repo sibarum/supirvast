@@ -541,6 +541,7 @@ public final class CoreToSpirv {
                     collectBuffers(w.body(), out);
                 }
                 case Statement.ReturnVoid ignored -> { }
+                case Statement.Discard ignored -> { }
             }
         }
     }
@@ -668,6 +669,7 @@ public final class CoreToSpirv {
                 case Statement.If f -> { scanKernel(f.condition(), scan); scanKernel(f.thenRegion(), scan); scanKernel(f.elseRegion(), scan); }
                 case Statement.While w -> { scanKernel(w.condition(), scan); scanKernel(w.body(), scan); }
                 case Statement.ReturnVoid ignored -> { }
+                case Statement.Discard ignored -> { }
             }
         }
     }
@@ -843,6 +845,7 @@ public final class CoreToSpirv {
                     scanInterface(w.body(), scan);
                 }
                 case Statement.ReturnVoid ignored -> { }
+                case Statement.Discard ignored -> { }
             }
         }
     }
@@ -909,6 +912,7 @@ public final class CoreToSpirv {
         for (Statement statement : region.statements()) {
             switch (statement) {
                 case Statement.ReturnVoid ignored -> { }
+                case Statement.Discard ignored -> { }
                 case Statement.Return r -> prepareExpr(r.value(), types, constants);
                 case Statement.StoreResult s -> prepareExpr(s.value(), types, constants);
                 case Statement.BuiltinWrite s -> {
@@ -1865,6 +1869,10 @@ public final class CoreToSpirv {
                     b.emit(b.functions, Op.OpReturn);
                     terminated = true;
                 }
+                case Statement.Discard ignored -> {
+                    b.emit(b.functions, Op.OpKill);
+                    terminated = true;
+                }
                 case Statement.Return r -> {
                     // Lower the value (which emits its instructions) BEFORE emitting OpReturnValue, so the
                     // returned id is defined first — `emit(op).id(lowerExpr(...))` would invert that order.
@@ -2625,6 +2633,7 @@ public final class CoreToSpirv {
                     case Statement.Assign ignored -> { }
                     case Statement.AssignElement ignored -> { }
                     case Statement.ReturnVoid ignored -> { }
+                case Statement.Discard ignored -> { }
                     case Statement.Return ignored -> { }
                     case Statement.StoreResult ignored -> { }
                     case Statement.BufferStore ignored -> { }

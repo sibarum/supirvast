@@ -260,6 +260,7 @@ public final class BranchFusion {
             boolean ok = switch (statement) {
                 case Statement.Return ignored -> false;
                 case Statement.ReturnVoid ignored -> false;
+                case Statement.Discard ignored -> false;
                 case Statement.StoreResult ignored -> false;
                 case Statement.Barrier ignored -> false;
                 case Statement.SubgroupArithmetic ignored -> false;
@@ -698,6 +699,7 @@ public final class BranchFusion {
         }
         return switch (s) {
             case Statement.ReturnVoid r -> r;
+            case Statement.Discard d -> d;
             case Statement.Barrier b -> b;
             case Statement.Return r -> new Statement.Return(r.value() == null ? null : rename(r.value(), m));
             case Statement.StoreResult r -> new Statement.StoreResult(rename(r.value(), m));
@@ -785,6 +787,7 @@ public final class BranchFusion {
                 }
                 case Statement.SubgroupVote g -> { name(g.result(), counts); count(g.value(), counts); }
                 case Statement.ReturnVoid ignored -> { }
+                case Statement.Discard ignored -> { }
                 case Statement.Barrier ignored -> { }
             }
         }

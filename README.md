@@ -100,6 +100,8 @@ another queue on the same device can place its own timestamps. Off, nothing is r
 | `vastir-codegen` | Build-time generator: emits typed Java from the pinned official SPIR-V grammar. |
 | `vastir` | The `core` IR, the shared type system, and the `CoreToSpirv` lowering + SPIR-V binary emitter. `Body` writes a kernel tersely by hand; `Pass`, `BufferSpec` and `Buffered` describe a multi-pass program over named buffers as data. No GraalVM dependency. |
 | `vast` | `CoreToTruffle` — the executable Truffle AST backend (CPU). |
+| `vastir-lang` | The shader language, step 1 of [`docs/language.md`](docs/language.md): functions, structs and tests in a text file, checked with every mistake at its line, and legalized to `core` functions Java calls and is called by. |
+| `vastir-lang-testing` | Runs the language's `test` blocks as JUnit tests, on the CPU and the GPU. |
 | `vastir-tools` | Bundled native SPIR-V toolchain, Vulkan compute execution, and the CPU-vs-GPU differential harness. `PassRunner` runs a multi-pass program over its named buffers, recorded once on the GPU or lowered to the CPU. `TieredKernel` runs a kernel over exact big integers, widening only the items that need it. |
 
 ## Status

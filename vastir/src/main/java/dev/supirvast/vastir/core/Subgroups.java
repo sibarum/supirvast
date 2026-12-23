@@ -37,6 +37,7 @@ public final class Subgroups {
                 case Statement.AssignElement a -> a.path().stream().anyMatch(Subgroups::uses) || uses(a.value());
                 case Statement.Barrier ignored -> false;
                 case Statement.ReturnVoid ignored -> false;
+                case Statement.Discard ignored -> false;
             };
             if (found) {
                 return true;

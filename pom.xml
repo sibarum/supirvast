@@ -43,6 +43,10 @@
         <module>vastir-pbr</module>
         <!-- Supir: the textual form of the core IR (flat assembly), parsed/printed two-way. Depends on vastir. -->
         <module>supir</module>
+        <!-- The shader language: text to a checked kernel to core functions. Depends on vastir. -->
+        <module>vastir-lang</module>
+        <!-- Runs the tests written in it, on the CPU and on the GPU. Depends on vastir-lang and vastir-tools. -->
+        <module>vastir-lang-testing</module>
     </modules>
 
     <properties>

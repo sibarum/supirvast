@@ -167,6 +167,7 @@ public final class Uniformity {
                     case Statement.SharedAtomicCompareExchange s -> markNonUniform(s.previous());
                     case Statement.Return ignored -> diverged |= !uniformHere;
                     case Statement.ReturnVoid ignored -> diverged |= !uniformHere;
+                    case Statement.Discard ignored -> diverged |= !uniformHere;
                     case Statement.If f -> {
                         boolean inner = uniformHere && uniform(f.condition());
                         Expr reason = inner ? null : (uniformHere ? f.condition() : why);

@@ -351,6 +351,7 @@ public final class CoreToTruffle {
                     case Statement.If f -> { scan(f.condition()); scan(f.thenRegion()); scan(f.elseRegion()); }
                     case Statement.While w -> { scan(w.condition()); scan(w.body()); }
                     case Statement.ReturnVoid ignored -> { }
+                    case Statement.Discard ignored -> { }
                 }
             }
         }
@@ -393,6 +394,7 @@ public final class CoreToTruffle {
     private StatementNode lowerStatement(Statement statement, Ctx ctx) {
         return switch (statement) {
             case Statement.ReturnVoid ignored -> new ReturnNode(null);
+            case Statement.Discard ignored -> new DiscardNode();
             case Statement.Return r -> new ReturnNode(lowerExpr(r.value(), ctx));
             case Statement.StoreResult ignored -> throw new UnsupportedOperationException(
                     "StoreResult is GPU-only; the CPU backend observes results via Return");
@@ -643,6 +645,7 @@ public final class CoreToTruffle {
                 case Statement.Assign ignored -> { }
                 case Statement.AssignElement ignored -> { }
                 case Statement.ReturnVoid ignored -> { }
+                    case Statement.Discard ignored -> { }
                 case Statement.Return ignored -> { }
                 case Statement.StoreResult ignored -> { }
                 case Statement.BufferStore ignored -> { }
@@ -926,6 +929,13 @@ public final class CoreToTruffle {
         @Override
         void execute(VirtualFrame frame) {
             throw new ReturnException(value == null ? null : value.execute(frame));
+        }
+    }
+
+    private static final class DiscardNode extends StatementNode {
+        @Override
+        void execute(VirtualFrame frame) {
+            throw Discarded.INSTANCE;
         }
     }
 

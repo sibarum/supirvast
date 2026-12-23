@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>dev.supirvast</groupId>
+        <artifactId>supir-vast</artifactId>
+        <version>0.2.5-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>vastir-lang-testing</artifactId>
+
+    <name>Supir-Vast :: vastir-lang-testing</name>
+    <description>
+        Runs the tests a shader-language file holds, each on the CPU and on the GPU, as JUnit tests. A test-scope
+        dependency of whatever has such a file.
+    </description>
+
+    <dependencies>
+        <dependency>
+            <groupId>dev.supirvast</groupId>
+            <artifactId>vastir-lang</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- Both backends, and spirv-val. -->
+        <dependency>
+            <groupId>dev.supirvast</groupId>
+            <artifactId>vastir-tools</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- A test is handed to JUnit as a DynamicTest. -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter-api</artifactId>
+            <scope>compile</scope>
+        </dependency>
+    </dependencies>
+</project>
